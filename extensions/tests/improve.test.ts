@@ -30,6 +30,12 @@ function host(cwd: string) {
 test("pi shares memory, isolates projects, and refreshes startup context", async () => {
   const project = await mkdtemp(join(tmpdir(), "improve pi 项目 "));
   const other = await mkdtemp(join(tmpdir(), "improve pi other "));
+  const oldHome = process.env.HOME;
+  const oldProfile = process.env.USERPROFILE;
+  const oldGlobal = process.env.IMPROVE_GLOBAL_MEMORY_DIR;
+  process.env.HOME = join(project, "home");
+  process.env.USERPROFILE = join(project, "home");
+  process.env.IMPROVE_GLOBAL_MEMORY_DIR = join(project, "global-memory");
   const pi = host(project);
   try {
     await pi.emit("session_start");
@@ -43,17 +49,25 @@ test("pi shares memory, isolates projects, and refreshes startup context", async
     });
     assert.equal(added.success, true);
     const recalled = await pi.call("memory_recall", { query: "cedar" });
-    assert.equal(recalled.entries.length, 1);
-    assert.equal(recalled.entries[0].content, "Project uses cedar fixtures.");
+    assert.equal(recalled.results.project.entries.length, 1);
+    assert.equal(recalled.results.project.entries[0].content, "Project uses cedar fixtures.");
     assert.match(await readFile(join(project, ".improve-toolkit/memories/MEMORY.md"), "utf8"), /cedar/);
     assert.match(await readFile(join(project, ".improve-toolkit/.gitignore"), "utf8"), /^\*$/m);
-    assert.equal((await pi.call("memory_recall", { query: "cedar" }, other)).entries.length, 0);
-    assert.equal((await pi.call("memory_recall", { query: "cedar", project_dir: project }, other)).entries.length, 1);
+    assert.equal((await pi.call("memory_recall", { query: "cedar" }, other)).results.project.entries.length, 0);
+    assert.equal((await pi.call("memory_recall", { query: "cedar", project_dir: project }, other)).results.project.entries.length, 1);
     assert.equal((await pi.call("memory_recall", { query: "cedar", project_dir: "relative" })).success, false);
+    const global = await pi.call("memory", {
+      action: "add", target: "user", scope: "global", content: "User prefers maple examples.",
+    });
+    assert.equal(global.success, true);
+    const shared = await pi.call("memory_recall", { query: "maple" }, other);
+    assert.equal(shared.results.project.entries.length, 0);
+    assert.equal(shared.results.global.entries[0].content, "User prefers maple examples.");
     await pi.emit("session_compact");
     const refreshed = { systemPrompt: "Base prompt", systemPromptOptions: { sections: {} } };
     await pi.emit("before_agent_start", refreshed);
     assert.match(refreshed.systemPromptOptions.sections.improve_toolkit, /cedar fixtures/);
+    assert.match(refreshed.systemPromptOptions.sections.improve_toolkit, /maple examples/);
     await assert.rejects(pi.call("memory_recall", { query: "cedar" }, project, AbortSignal.abort()));
     await pi.emit("session_shutdown");
     await pi.emit("session_shutdown");
@@ -64,10 +78,10 @@ test("pi shares memory, isolates projects, and refreshes startup context", async
     await pi.emit("before_agent_start", resumed);
     assert.match(resumed.systemPromptOptions.sections.improve_toolkit, /cedar fixtures/);
     assert.ok(Object.hasOwn(initial.systemPromptOptions.sections, "improve_toolkit"));
-    assert.equal((await pi.call("memory_recall", { query: "cedar" })).entries.length, 1);
+    assert.equal((await pi.call("memory_recall", { query: "cedar" })).results.project.entries.length, 1);
     const path = join(project, ".improve-toolkit/memories/MEMORY.md");
     await writeFile(path, (await readFile(path, "utf8")).replace("cedar", "birch"));
-    const edited = await pi.call("memory_recall", { mode: "get", entry_id: added.entry_id });
+    const edited = await pi.call("memory_recall", { mode: "get", scope: "project", entry_id: added.entry_id });
     assert.equal(edited.entries[0].content, "Project uses birch fixtures.");
     const updated = await pi.call("memory", {
       action: "replace", target: "memory", entry_id: added.entry_id,
@@ -79,9 +93,13 @@ test("pi shares memory, isolates projects, and refreshes startup context", async
     const hidden = { systemPrompt: "Base", systemPromptOptions: { sections: {} } };
     await pi.emit("before_agent_start", hidden);
     assert.ok(!hidden.systemPromptOptions.sections.improve_toolkit.includes("birch fixtures"));
-    assert.equal((await pi.call("memory_recall", { query: "birch" })).entries.length, 1);
+    assert.equal((await pi.call("memory_recall", { query: "birch" })).results.project.entries.length, 1);
   } finally {
     await pi.emit("session_shutdown");
+    for (const [name, value] of [["HOME", oldHome], ["USERPROFILE", oldProfile], ["IMPROVE_GLOBAL_MEMORY_DIR", oldGlobal]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     await rm(project, { recursive: true, force: true });
     await rm(other, { recursive: true, force: true });
   }
@@ -91,6 +109,12 @@ test("bad Python override reports failure without breaking pi startup", async ()
   const project = await mkdtemp(join(tmpdir(), "improve-pi-failure-"));
   const previous = process.env.IMPROVE_PYTHON;
   process.env.IMPROVE_PYTHON = join(project, "missing-python");
+  const oldHome = process.env.HOME;
+  const oldProfile = process.env.USERPROFILE;
+  const oldGlobal = process.env.IMPROVE_GLOBAL_MEMORY_DIR;
+  process.env.HOME = join(project, "home");
+  process.env.USERPROFILE = join(project, "home");
+  process.env.IMPROVE_GLOBAL_MEMORY_DIR = join(project, "global-memory");
   const pi = host(project);
   try {
     await pi.emit("session_start");
@@ -103,6 +127,10 @@ test("bad Python override reports failure without breaking pi startup", async ()
     await pi.emit("session_shutdown");
     if (previous === undefined) delete process.env.IMPROVE_PYTHON;
     else process.env.IMPROVE_PYTHON = previous;
+    for (const [name, value] of [["HOME", oldHome], ["USERPROFILE", oldProfile], ["IMPROVE_GLOBAL_MEMORY_DIR", oldGlobal]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     await rm(project, { recursive: true, force: true });
   }
 });

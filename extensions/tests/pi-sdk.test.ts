@@ -23,6 +23,12 @@ test("installed pi loads the package, bundled skills, and callable memory tools"
 }, async () => {
   const { DefaultResourceLoader, SettingsManager, SessionManager, createAgentSession } = await import(pathToFileURL(sdkPath).href);
   const cwd = await mkdtemp(join(tmpdir(), "improve-pi-sdk-"));
+  const previous = Object.fromEntries(
+    ["HOME", "USERPROFILE", "IMPROVE_GLOBAL_MEMORY_DIR"].map(name => [name, process.env[name]]),
+  );
+  process.env.HOME = join(cwd, "home");
+  process.env.USERPROFILE = join(cwd, "home");
+  process.env.IMPROVE_GLOBAL_MEMORY_DIR = join(cwd, "global-memory");
   let session;
   try {
     const agentDir = join(cwd, "agent");
@@ -54,6 +60,10 @@ test("installed pi loads the package, bundled skills, and callable memory tools"
     if (session) {
       await session.extensionRunner.emit({ type: "session_shutdown" });
       session.dispose();
+    }
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
     }
     await rm(cwd, { recursive: true, force: true });
   }

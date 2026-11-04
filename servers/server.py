@@ -2,7 +2,7 @@
 """
 MCP Server for Improve Toolkit - stdio protocol
 
-Exposes persistent memory curation and bounded recall via stdio transport.
+Exposes persistent memory curation and recall via stdio transport.
 """
 
 import os
@@ -74,8 +74,10 @@ from memory import (
     mutate_memory,
     recall_memory,
 )
-from runtime_paths import get_host, get_project_dir, prepare_data_home
-from memory_migration import prepare_memories_dir
+from runtime_paths import (
+    get_host, get_project_dir, get_memories_dir, prepare_data_home,
+    get_global_data_home, prepare_global_memories_dir,
+)
 from memory_catalog import MemoryCatalogError
 from transport import stdio_server
 
@@ -104,15 +106,67 @@ def resolve_project_dir(arguments: dict) -> Path:
     return project_dir
 
 
-def get_memory_store(project_dir: Path) -> MemoryStore:
-    """Return the cached memory store for one project."""
-    data_home = prepare_data_home(project_dir).resolve()
-    memory_dir = prepare_memories_dir(project_dir).resolve()
-    store = memory_stores.get(memory_dir)
+def get_memory_store(project_dir: Path, scope: str = "project") -> MemoryStore:
+    """Return a store with stable scope, storage and audit paths."""
+    if scope == "global":
+        data_home = get_global_data_home().resolve()
+        memory_dir = prepare_global_memories_dir(project_dir).resolve()
+    elif scope == "project":
+        data_home = prepare_data_home(project_dir).resolve()
+        memory_dir = get_memories_dir(project_dir).resolve()
+    else:
+        raise ValueError("scope must be project or global.")
+    key = (scope, memory_dir, data_home)
+    store = memory_stores.get(key)
     if store is None:
-        store = MemoryStore(data_home=data_home, memory_dir=memory_dir)
-        memory_stores[memory_dir] = store
+        store = MemoryStore(
+            data_home=data_home, memory_dir=memory_dir,
+            scope=scope,
+        )
+        memory_stores[key] = store
     return store
+
+
+def recall_scopes(project_dir: Path, scope: str, arguments: dict) -> str:
+    """Read scopes independently; one unavailable store must not hide the other."""
+    results = {}
+    for selected in (("project", "global") if scope == "all" else (scope,)):
+        try:
+            store = get_memory_store(project_dir, selected)
+            result = recall_memory(
+                query=arguments.get("query", ""),
+                target=arguments.get("target", "all"),
+                limit=arguments.get("limit", 5),
+                mode=arguments.get("mode", "relevant"),
+                entry_id=arguments.get("entry_id"),
+                offset=arguments.get("offset", 0),
+                expected_revision=arguments.get("expected_revision"),
+                store=store,
+            )
+            data = json.loads(result)
+        except (MemoryCatalogError, ValueError, OSError, TimeoutError) as exc:
+            data = {
+                "success": False, "error": str(exc),
+                "code": getattr(exc, "code", "RECALL_FAILED"),
+                "retryable": getattr(exc, "retryable", isinstance(exc, (OSError, TimeoutError))),
+                "committed": getattr(exc, "committed", False),
+            }
+        if not data.get("success"):
+            data["scope"] = selected
+            result = json.dumps(data, ensure_ascii=False)
+        if scope != "all":
+            return result
+        results[selected] = data
+
+    payload = {
+        "success": all(item.get("success") for item in results.values()),
+        "scope": "all", "results": results, "returned_chars": 0,
+    }
+    while True:
+        serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        if payload["returned_chars"] == len(serialized):
+            return serialized
+        payload["returned_chars"] = len(serialized)
 
 
 @app.list_tools()
@@ -144,15 +198,29 @@ async def call_tool(name: str, arguments: dict):
             })
             return [TextContent(type="text", text=error)]
         try:
+            scope = arguments.get("scope", "project" if name == "memory" else "all")
+            allowed = ("project", "global") if name == "memory" else ("project", "global", "all")
+            if scope not in allowed:
+                raise MemoryCatalogError("INVALID_REQUEST", f"scope must be one of {allowed}.")
+            if scope == "all" and (
+                arguments.get("mode") == "get" or arguments.get("entry_id") is not None
+                or arguments.get("offset", 0) != 0
+                or arguments.get("expected_revision") is not None
+            ):
+                raise MemoryCatalogError(
+                    "INVALID_REQUEST", "Select project or global scope for get or continuation.",
+                )
             project_dir = resolve_project_dir(arguments)
-            store = get_memory_store(project_dir)
+            if name == "memory_recall":
+                return [TextContent(type="text", text=recall_scopes(project_dir, scope, arguments))]
+            store = get_memory_store(project_dir, scope)
         except MemoryCatalogError as exc:
             error = json.dumps({
                 "success": False, "error": str(exc), "code": exc.code,
                 "retryable": exc.retryable, "committed": exc.committed,
             }, ensure_ascii=False)
             return [TextContent(type="text", text=error)]
-        except ValueError as exc:
+        except (ValueError, OSError, TimeoutError) as exc:
             error = json.dumps({"success": False, "error": str(exc)}, ensure_ascii=False)
             return [TextContent(type="text", text=error)]
 
@@ -161,25 +229,9 @@ async def call_tool(name: str, arguments: dict):
             action=arguments.get("action", ""),
             target=arguments.get("target", "memory"),
             content=arguments.get("content"),
-            old_text=arguments.get("old_text"),
             entry_id=arguments.get("entry_id"),
             expected_revision=arguments.get("expected_revision"),
             startup=arguments.get("startup"),
-            store=store,
-        )
-        return [TextContent(type="text", text=result)]
-
-    if name == "memory_recall":
-        result = recall_memory(
-            query=arguments.get("query", ""),
-            target=arguments.get("target", "all"),
-            limit=arguments.get("limit", 5),
-            max_chars=arguments.get("max_chars"),
-            mode=arguments.get("mode", "relevant"),
-            entry_id=arguments.get("entry_id"),
-            offset=arguments.get("offset", 0),
-            content_offset=arguments.get("content_offset", 0),
-            expected_revision=arguments.get("expected_revision"),
             store=store,
         )
         return [TextContent(type="text", text=result)]

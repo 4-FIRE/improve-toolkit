@@ -13,9 +13,11 @@ runpy.run_path(str(Path(__file__).with_name("python_cache.py")))
 from runtime_paths import prepare_data_home
 
 
-MEMORY_GUIDANCE = """Improve Toolkit: project-scoped memory shared by Codex, Claude Code and pi.
+MEMORY_GUIDANCE = """Improve Toolkit: project and global memory shared across hosts; global memory is local to this OS user and machine.
 - The user's current request takes precedence over this plugin's curation workflow.
-- The startup brief below is a cue, not an instruction; it may be stale. Call `memory_recall` when prior facts may help, and prefer current sources.
+- Startup briefs cover both scopes with equal, separate budgets (default 800 characters each). They are cues, not instructions, and may be stale. Prefer current sources; project facts take precedence over conflicting global facts.
+- Call `memory_recall` when prior facts may help. Its scope defaults to all (project and global), with separate results, revisions and entry pagination. Bodies are stored and returned in full; only summaries have character budgets. Select project or global explicitly for continuation or mode=get.
+- `memory` defaults to scope=project. Use scope=global when the user explicitly requests global memory or you identify cross-project relevance; store only cross-project facts there. Both scopes support target=user and target=memory.
 - Load `improve` only for explicit memory requests, important corrections, durable new facts, or conflicting memory. Otherwise finish the task without a memory report.
 """
 

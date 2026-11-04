@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional
 
 from memory_format import parse_entries
-from memory_catalog import MemoryCatalog, MemoryCatalogError
+from memory_catalog import MemoryCatalogError
 
 from .utils import get_home
 
@@ -65,16 +65,6 @@ def _ensure_logger() -> None:
         pass
 
 
-def _preview(text: Optional[str], limit: int = 120) -> str:
-    """Compact, single-line preview for log/audit records."""
-    if text is None:
-        return ""
-    compact = " ".join(str(text).split())
-    if len(compact) > limit:
-        compact = compact[:limit] + "…"
-    return compact
-
-
 def _append_audit(record: Dict[str, Any]) -> None:
     """Append one JSON line to the memory change audit log (best-effort)."""
     try:
@@ -87,30 +77,18 @@ def _append_audit(record: Dict[str, Any]) -> None:
         logger.warning("audit log write failed: %s", exc)
 
 
-# Backward-compatible helper for callers that supply a complete runtime data
-# home. Production wiring passes the shared cross-host memory_dir explicitly.
-def get_memory_dir(data_home: Optional[Path] = None) -> Path:
-    """Return the memories child of a runtime data directory."""
-    return (data_home if data_home is not None else get_home()) / "memories"
-
 class MemoryStore:
-    """Hold the project paths, limits and body views used by MCP adapters."""
+    """Hold the scope paths and body views used by MCP adapters."""
 
     def __init__(
         self,
-        memory_char_limit: int | None = None,
-        user_char_limit: int | None = None,
-        data_home: Path | None = None,
-        memory_dir: Path | None = None,
+        data_home: Path,
+        memory_dir: Path,
+        scope: str | None = None,
     ) -> None:
-        self.data_home = Path(data_home) if data_home is not None else get_home()
-        self.memory_dir = Path(memory_dir) if memory_dir is not None else get_memory_dir(self.data_home)
-        catalog = MemoryCatalog(
-            memory_dir=self.memory_dir, data_home=self.data_home,
-            memory_char_limit=memory_char_limit, user_char_limit=user_char_limit,
-        )
-        self.memory_char_limit = catalog.memory_char_limit
-        self.user_char_limit = catalog.user_char_limit
+        self.scope = scope
+        self.data_home = Path(data_home)
+        self.memory_dir = Path(memory_dir)
         self.memory_entries: list[str] = []
         self.user_entries: list[str] = []
 

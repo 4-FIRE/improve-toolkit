@@ -75,6 +75,8 @@ if __name__ == "__main__":
 sys.path.insert(0, str(PLUGIN_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+from memory_format import render_entry
+
 from memory import (
     MEMORY_RECALL_SCHEMA,
     MEMORY_SCHEMA,
@@ -82,15 +84,13 @@ from memory import (
     recall_memory,
     mutate_memory,
 )
-from memory_catalog import RECEIPT_CONTENT_CHAR_LIMIT
 
 
-def new_store(name: str = "default", **limits) -> MemoryStore:
+def new_store(name: str = "default") -> MemoryStore:
     root = Path(os.environ[TEST_DIR_ENV]) / name
     store = MemoryStore(
         data_home=root / ".improve-toolkit",
         memory_dir=root / ".improve-toolkit" / "memories",
-        **limits,
     )
     store.load_from_disk()
     return store
@@ -192,35 +192,14 @@ def test_replace_and_remove() -> None:
     assert removed["entry"] is None
     assert removed["entry_count"] == 0
     assert_failure(
-        mutate_memory("remove", "memory", old_text="missing", store=store),
+        mutate_memory("remove", "memory", entry_id=removed["entry_id"], store=store),
         "No entry matched",
     )
-
-
-def test_ambiguous_match_and_limits() -> None:
-    store = new_store("ambiguity")
-    assert_success(mutate_memory("add", "memory", "Duplicate word one", store=store))
-    assert_success(mutate_memory("add", "memory", "Duplicate word two", store=store))
-    assert_failure(
-        mutate_memory(
-            "replace",
-            "memory",
-            content="replacement",
-            old_text="Duplicate",
-            store=store,
-        ),
-        "Multiple entries matched",
-    )
-
-    limited = new_store(
-        "limits",
-        memory_char_limit=100,
-        user_char_limit=50,
-    )
-    assert_failure(
-        mutate_memory("add", "memory", "A" * 200, store=limited),
-        "exceed the limit",
-    )
+    for action in ("replace", "remove"):
+        assert_failure(
+            mutate_memory(action, content="Replacement fact", store=store),
+            "entry_id is required",
+        )
 
 
 def test_persistence() -> None:
@@ -239,6 +218,32 @@ def test_persistence() -> None:
     assert reloaded.user_entries == ["Persistent user preference"]
 
 
+def test_invalid_entry_format_is_rejected_without_writing() -> None:
+    from memory_catalog import MemoryCatalogError
+
+    invalid_entries = (
+        "Unmarked fact",
+        '<!-- improve-entry:v1 {} -->\nFact without an ID',
+    )
+    for index, content in enumerate(invalid_entries):
+        store = new_store(f"invalid-format-{index}")
+        path = store.memory_dir / "MEMORY.md"
+        path.write_text(content, encoding="utf-8")
+        for result in (
+            recall_memory(mode="browse", store=store),
+            mutate_memory("add", content="New fact", store=store),
+        ):
+            error = payload(result)
+            assert error["success"] is False and error["code"] == "INVALID_FORMAT", error
+        try:
+            store.load_from_disk()
+        except MemoryCatalogError as exc:
+            assert exc.code == "INVALID_FORMAT"
+        else:
+            raise AssertionError("Invalid entry format must fail when loading the store")
+        assert path.read_text(encoding="utf-8") == content
+
+
 def test_unknown_action_and_missing_store() -> None:
     store = new_store("errors")
     assert "Unknown action" in payload(
@@ -249,7 +254,7 @@ def test_unknown_action_and_missing_store() -> None:
     )["error"]
 
 
-def test_recall_returns_relevant_compact_results() -> None:
+def test_recall_returns_relevant_results_with_count_limit() -> None:
     store = new_store("recall")
     assert_success(mutate_memory("add", "memory", "Release manifests share one version", store=store))
     assert_success(mutate_memory("add", "memory", "Windows launchers inherit stdio", store=store))
@@ -259,7 +264,6 @@ def test_recall_returns_relevant_compact_results() -> None:
             query="release manifest version",
             target="all",
             limit=1,
-            max_chars=800,
             store=store,
         )
     )
@@ -268,7 +272,7 @@ def test_recall_returns_relevant_compact_results() -> None:
     assert result["entries"][0]["content"].startswith("Release manifests")
     assert result["entries"][0]["entry_id"].startswith("m:")
     assert result["revision"].startswith("sha256:")
-    assert result["returned_chars"] <= 800
+    assert result["entries"][0]["content"] == "Release manifests share one version"
     assert MEMORY_RECALL_SCHEMA["parameters"]["required"] == []
 
 
@@ -280,10 +284,10 @@ def test_memory_schema_contract() -> None:
     assert set(properties["target"]["enum"]) == {"memory", "user"}
     assert properties["startup"]["type"] == "boolean"
     assert {"entry_id", "expected_revision", "startup"} <= set(properties)
-    assert not {"summary", "tags", "priority", "source", "repair_id"} & set(properties)
+    assert MEMORY_SCHEMA["parameters"]["additionalProperties"] is False
     recall_properties = MEMORY_RECALL_SCHEMA["parameters"]["properties"]
-    assert {"query", "mode", "entry_id", "target", "limit", "max_chars", "offset", "content_offset", "expected_revision"} <= set(recall_properties)
-    assert not {"tags_any", "min_priority"} & set(recall_properties)
+    assert {"query", "mode", "entry_id", "target", "limit", "offset", "expected_revision"} <= set(recall_properties)
+    assert MEMORY_RECALL_SCHEMA["parameters"]["additionalProperties"] is False
 
 
 def test_codex_project_scoping() -> None:
@@ -319,37 +323,19 @@ def test_codex_project_scoping() -> None:
             os.environ["IMPROVE_HOST"] = old_host
 
 
-def test_store_uses_configured_storage_limits() -> None:
-    root = Path(os.environ[TEST_DIR_ENV]) / "configured-limits"
-    with patch.dict(
-        os.environ,
-        {
-            "IMPROVE_MEMORY_CHAR_LIMIT": "9000",
-            "IMPROVE_USER_CHAR_LIMIT": "4000",
-        },
-    ):
-        store = MemoryStore(
-            data_home=root / ".improve-toolkit",
-            memory_dir=root / ".improve-toolkit" / "memories",
-        )
-
-    assert store.memory_char_limit == 9000
-    assert store.user_char_limit == 4000
-
-
-def test_browse_get_and_budget_contract() -> None:
+def test_browse_get_and_serialized_count_contract() -> None:
     store = new_store("lookup-modes")
     content = "用户希望技术解释使用日常语言，减少行话。"
     added = assert_success(mutate_memory("add", "user", content, store=store))
     assert added["entry"]["content"] == content
     assert not assert_success(recall_memory(query="用平实词写中文技能文档", store=store))["entries"]
-    index_raw = recall_memory(mode="browse", target="user", max_chars=800, store=store)
+    index_raw = recall_memory(mode="browse", target="user", store=store)
     index = assert_success(index_raw)
-    assert len(index_raw) == index["returned_chars"] <= 800
+    assert len(index_raw) == index["returned_chars"]
     assert "content" not in index["entries"][0]
-    found_raw = recall_memory(mode="get", entry_id=index["entries"][0]["entry_id"], max_chars=800, store=store)
+    found_raw = recall_memory(mode="get", entry_id=index["entries"][0]["entry_id"], store=store)
     found = assert_success(found_raw)
-    assert len(found_raw) == found["returned_chars"] <= 800
+    assert len(found_raw) == found["returned_chars"]
     assert found["entries"][0]["content"] == content
     assert_failure(recall_memory(store=store), "query is required")
     assert_failure(recall_memory(mode="get", store=store), "entry_id is required")
@@ -362,7 +348,7 @@ def test_dispatch_passes_paging_arguments() -> None:
 
     project_dir = Path(os.environ[TEST_DIR_ENV]) / "dispatch-pages"
     project_dir.mkdir()
-    arguments = {"project_dir": str(project_dir)}
+    arguments = {"project_dir": str(project_dir), "scope": "project"}
     memory_stores.clear()
 
     def call(name: str, values: dict) -> dict:
@@ -378,7 +364,7 @@ def test_dispatch_passes_paging_arguments() -> None:
     assert {page["entries"][0]["entry_id"], rest["entries"][0]["entry_id"]} == {
         first["entry_id"], second["entry_id"],
     }
-    found = call("memory_recall", {"mode": "get", "entry_id": first["entry_id"], "max_chars": 800})
+    found = call("memory_recall", {"mode": "get", "entry_id": first["entry_id"]})
     assert found["entries"][0]["content"] == "First scoped fact"
 
     store = next(iter(memory_stores.values()))
@@ -392,77 +378,79 @@ def test_dispatch_passes_paging_arguments() -> None:
     })
     assert replaced["entry_id"] == first["entry_id"]
     assert replaced["entry"]["startup"] is False
-    assert not (store.memory_dir / "METADATA.jsonl").exists()
 
 
-def test_recall_configuration_errors_and_legacy_defaults_at_tool_boundary() -> None:
+def test_invalid_startup_budget_returns_tool_error_in_both_scopes() -> None:
     import asyncio
-    from server import call_tool, memory_stores
+    from server import call_tool, get_memory_store, memory_stores
 
-    store = new_store("recall-config")
-    assert_success(mutate_memory("add", content="fact", store=store))
-    for configured in ("128", "384", "12001"):
-        with patch.dict(os.environ, {"IMPROVE_RECALL_CHAR_LIMIT": configured}):
-            result = assert_success(recall_memory(query="fact", store=store))
-            assert result["entries"][0]["content"] == "fact"
-            assert result["returned_chars"] <= (512 if int(configured) < 512 else 12000)
-            explicit = assert_failure(recall_memory(query="fact", max_chars=384, store=store), "max_chars")
-            assert explicit["code"] == "INVALID_REQUEST"
-    for configured in ("0", "-1", "bad"):
-        with patch.dict(os.environ, {"IMPROVE_RECALL_CHAR_LIMIT": configured}):
-            recalled = assert_failure(recall_memory(query="fact", store=store), "IMPROVE_RECALL_CHAR_LIMIT")
-            written = assert_failure(mutate_memory("add", content="not committed", store=store), "IMPROVE_RECALL_CHAR_LIMIT")
-            assert recalled["code"] == written["code"] == "INVALID_CONFIGURATION"
-            assert not written["committed"]
-    assert store._read_file(store.memory_dir / "MEMORY.md") == ["fact"]
-    for name in ("memory", "memory_recall"):
-        project = Path(os.environ[TEST_DIR_ENV]) / f"fresh-config-error-{name}"
-        project.mkdir()
-        memory_stores.clear()
-        with patch.dict(os.environ, {"IMPROVE_RECALL_CHAR_LIMIT": "bad"}):
-            response = asyncio.run(call_tool(name, {
-                "project_dir": str(project),
-                **({"query": "fact"} if name == "memory_recall" else {
-                    "action": "add", "target": "memory", "content": "not committed",
-                }),
-            }))
-            result = assert_failure(response[0].text, "IMPROVE_RECALL_CHAR_LIMIT")
-            assert result["code"] == "INVALID_CONFIGURATION"
-        assert not (project / ".improve-toolkit" / "memories" / "MEMORY.md").exists()
+    with tempfile.TemporaryDirectory(prefix="invalid_startup_budget_") as workdir:
+        root = Path(workdir)
+        with patch.object(Path, "home", return_value=root / "home"), patch.dict(os.environ, {}, clear=True):
+            memory_stores.clear()
+            for scope in ("project", "global"):
+                arguments = {"project_dir": str(root), "scope": scope, "target": "memory"}
+
+                def call(**values) -> str:
+                    response = asyncio.run(call_tool("memory", {**arguments, **values}))
+                    return response[0].text
+
+                # Exercise the first request before the server caches the store.
+                with patch.dict(os.environ, {"IMPROVE_STARTUP_SUMMARY_LIMIT": "invalid"}):
+                    error = assert_failure(
+                        call(action="add", content="Rejected fact"),
+                        "IMPROVE_STARTUP_SUMMARY_LIMIT",
+                    )
+                    assert error == {
+                        "success": False,
+                        "error": "IMPROVE_STARTUP_SUMMARY_LIMIT must be a positive integer.",
+                    }
+                store = get_memory_store(root, scope)
+                assert not (store.memory_dir / "MEMORY.md").exists()
+
+                added = assert_success(call(action="add", content="Retained fact"))
+                before = {path.name: path.read_bytes() for path in store.memory_dir.iterdir() if path.is_file()}
+                for value in ("invalid", "0", "-1"):
+                    with patch.dict(os.environ, {"IMPROVE_STARTUP_SUMMARY_LIMIT": value}):
+                        for mutation in (
+                            {"action": "add", "content": "Rejected fact"},
+                            {"action": "replace", "content": "Rejected replacement", "entry_id": added["entry_id"]},
+                            {"action": "remove", "entry_id": added["entry_id"]},
+                        ):
+                            assert payload(call(**mutation)) == error
+                    after = {path.name: path.read_bytes() for path in store.memory_dir.iterdir() if path.is_file()}
+                    assert after == before
+            memory_stores.clear()
 
 
-def test_tool_budget_error_is_actionable_and_receipt_is_bounded() -> None:
-    store = new_store("useful-budget")
-    content = '"' * 130 + "\n" + '"' * 5000
+def test_escaped_bodies_are_complete_in_receipts_and_recall() -> None:
+    store = new_store("complete-escaped-body")
+    content = '"' * 130 + "\n" + '"' * 15000
     added = assert_success(mutate_memory("add", content=content, store=store))
-    assert added["entry"]["content"] == content[:RECEIPT_CONTENT_CHAR_LIMIT]
-    assert added["entry"]["content_truncated"] is True
+    assert added["entry"]["content"] == content
+    assert added["usage"] == f"{len(content):,} chars"
     for lookup in ({"query": '"'}, {"mode": "get", "entry_id": added["entry_id"]}):
-        error = assert_failure(recall_memory(**lookup, max_chars=512, store=store), "Increase max_chars")
-        assert error["code"] == "BUDGET_TOO_SMALL"
-        required = error["required_max_chars"]
-        assert required > 512
-        raw = recall_memory(**lookup, max_chars=required, store=store)
+        raw = recall_memory(**lookup, store=store)
         result = assert_success(raw)
-        assert result["entries"][0]["content"] == content[:result["next_content_offset"]]
-        assert len(result["entries"][0]["content"]) >= 256
-        assert result["returned_chars"] == len(raw) <= required
+        assert result["entries"][0]["content"] == content
+        assert result["returned_chars"] == len(raw) > 30000
+        assert result["truncated"] is False and result["next_offset"] is None
 
 
-def test_removed_fields_and_non_boolean_startup_are_rejected() -> None:
+def test_unknown_fields_and_non_boolean_startup_are_rejected() -> None:
     import asyncio
     from server import call_tool
-    project = Path(os.environ[TEST_DIR_ENV]) / "removed-fields"
+    project = Path(os.environ[TEST_DIR_ENV]) / "unknown-fields"
     project.mkdir()
-    for field in ("tags", "summary", "priority", "source", "repair_id"):
-        result = asyncio.run(call_tool("memory", {
-            "project_dir": str(project), "action": "add", "target": "memory", "content": "Fact", field: "old",
+    for name, arguments in (
+        ("memory", {"action": "add", "target": "memory", "content": "Fact"}),
+        ("memory_recall", {"query": "fact"}),
+    ):
+        result = asyncio.run(call_tool(name, {
+            "project_dir": str(project), **arguments, "unknown_field": "value",
         }))
         error = assert_failure(result[0].text, "Unsupported fields")
         assert error["code"] == "INVALID_REQUEST"
-    for field in ("tags_any", "min_priority"):
-        result = asyncio.run(call_tool("memory_recall", {"project_dir": str(project), "query": "fact", field: "old"}))
-        assert_failure(result[0].text, "Unsupported fields")
     store = new_store("boolean-startup")
     assert_failure(mutate_memory("add", content="Fact", startup="never", store=store), "boolean")
     assert not (store.memory_dir / "MEMORY.md").exists()
@@ -496,32 +484,210 @@ def test_mutations_write_audit_records_for_success_and_failure() -> None:
     assert all(record["pid"] == os.getpid() and record["ts"] for record in records)
 
 
+def test_global_scopes_defaults_isolation_and_capacity() -> None:
+    import asyncio
+    from server import call_tool, memory_stores, get_memory_store
+
+    root = Path(os.environ[TEST_DIR_ENV]) / "two-scopes"
+    project = root / "project"
+    other = root / "other"
+    project.mkdir(parents=True)
+    other.mkdir()
+    home = root / "home"
+    home.mkdir()
+    with patch.object(Path, "home", return_value=home), patch.dict(os.environ, {
+        "IMPROVE_GLOBAL_MEMORY_DIR": str(home / "shared"),
+    }):
+        memory_stores.clear()
+
+        def call(name: str, **values) -> dict:
+            response = asyncio.run(call_tool(name, {"project_dir": str(project), **values}))
+            data = json.loads(response[0].text)
+            if name == "memory_recall" and data.get("success"):
+                assert data["returned_chars"] == len(response[0].text)
+                pages = data["results"].values() if data["scope"] == "all" else [data]
+                for page in pages:
+                    assert page["returned_chars"] == len(json.dumps(page, ensure_ascii=False, separators=(",", ":")))
+            return data
+
+        local = call("memory", action="add", target="memory", content="scopefact project convention")
+        assert local["success"] and local["scope"] == "project"
+        for target in ("memory", "user"):
+            long_content = f"scopefact global {target}\n" + "portable fact " * 2200
+            saved = call("memory", action="add", target=target, content=long_content, scope="global")
+            assert saved["success"] and saved["scope"] == "global"
+            assert saved["usage"] == f"{len(long_content.strip()):,} chars"
+            assert saved["entry"]["content"] == long_content.strip()
+            local_saved = call("memory", action="add", target=target, content=long_content)
+            assert local_saved["success"] and local_saved["scope"] == "project"
+            assert local_saved["entry"]["content"] == long_content.strip()
+        first = call("memory_recall", query="scopefact")
+        assert first["success"] and list(first["results"]) == ["project", "global"]
+        assert local["entry_id"] in {entry["entry_id"] for entry in first["results"]["project"]["entries"]}
+        expected_global = {
+            (f"scopefact global {target}\n" + "portable fact " * 2200).strip()
+            for target in ("memory", "user")
+        }
+        assert {entry["content"] for entry in first["results"]["global"]["entries"]} == expected_global
+        assert expected_global <= {entry["content"] for entry in first["results"]["project"]["entries"]}
+        elsewhere = call("memory_recall", query="scopefact", project_dir=str(other))
+        assert not elsewhere["results"]["project"]["entries"]
+        assert elsewhere["results"]["global"]["entries"]
+        assert call("memory_recall", query="scopefact", scope="project")["entries"]
+        assert call("memory_recall", mode="get", entry_id=local["entry_id"])["code"] == "INVALID_REQUEST"
+        assert call("memory", action="add", target="memory", content="invalid", scope="all")["code"] == "INVALID_REQUEST"
+        assert call("memory_recall", query="scopefact", scope="invalid")["code"] == "INVALID_REQUEST"
+
+        index = call("memory_recall", mode="browse", limit=1)
+        global_page = index["results"]["global"]
+        next_page = call("memory_recall", mode="browse", limit=1, scope="global",
+                         offset=global_page["next_offset"], expected_revision=global_page["revision"])
+        assert next_page["success"] and next_page["entries"]
+        # Changes in one scope must not invalidate the other scope's revision.
+        call("memory", action="add", target="memory", content="another project fact")
+        found = call("memory_recall", mode="get", scope="global", entry_id=saved["entry_id"],
+                     expected_revision=global_page["revision"])
+        assert found["success"]
+        assert found["entries"][0]["content"] == long_content.strip()
+        updated = call("memory", action="replace", target="user", scope="global",
+                       entry_id=saved["entry_id"], expected_revision=global_page["revision"],
+                       content="scopefact corrected global preference")
+        assert updated["success"]
+        stale = call("memory", action="remove", target="user", scope="global",
+                     entry_id=saved["entry_id"], expected_revision=global_page["revision"])
+        assert stale["code"] == "REVISION_CONFLICT"
+        removed = call("memory", action="remove", target="user", scope="global",
+                       entry_id=saved["entry_id"], expected_revision=updated["revision"])
+        assert removed["success"]
+        global_store = get_memory_store(project, "global")
+        assert global_store is get_memory_store(other, "global")
+        assert global_store.data_home == (home / ".improve-toolkit" / "global").resolve()
+        assert (global_store.data_home / "logs" / "memory_changes.jsonl").is_file()
+        # A broken global location must not hide usable project results.
+        blocked = home / "not-a-directory"
+        blocked.write_text("blocked")
+        with patch.dict(os.environ, {"IMPROVE_GLOBAL_MEMORY_DIR": str(blocked)}):
+            partial = call("memory_recall", query="scopefact")
+        assert not partial["success"]
+        assert partial["results"]["project"]["success"]
+        assert not partial["results"]["global"]["success"]
+
+
+def test_duplicate_ids_are_resolved_within_selected_scope() -> None:
+    import asyncio
+    from server import call_tool, memory_stores, get_memory_store
+    root = Path(os.environ[TEST_DIR_ENV]) / "duplicate-scopes"
+    root.mkdir()
+    with patch.object(Path, "home", return_value=root / "home"), patch.dict(
+        os.environ, {"IMPROVE_GLOBAL_MEMORY_DIR": str(root / "global")},
+    ):
+        memory_stores.clear()
+        def call(name: str, **values) -> dict:
+            result = asyncio.run(call_tool(name, {"project_dir": str(root), **values}))
+            return assert_success(result[0].text)
+        added = call("memory", action="add", target="memory", content="Shared ID original")
+        project_store = get_memory_store(root)
+        global_store = get_memory_store(root, "global")
+        shutil.copyfile(project_store.memory_dir / "MEMORY.md", global_store.memory_dir / "MEMORY.md")
+        index = call("memory_recall", mode="browse")
+        assert index["results"]["project"]["entries"][0]["entry_id"] == index["results"]["global"]["entries"][0]["entry_id"]
+        call("memory", action="replace", target="memory", scope="global", entry_id=added["entry_id"],
+             content="Global changed independently", expected_revision=index["results"]["global"]["revision"])
+        local = call("memory_recall", scope="project", mode="get", entry_id=added["entry_id"])
+        shared = call("memory_recall", scope="global", mode="get", entry_id=added["entry_id"])
+        assert local["entries"][0]["content"] == "Shared ID original"
+        assert shared["entries"][0]["content"] == "Global changed independently"
+
+
+def test_home_workspace_memory_is_not_global() -> None:
+    import asyncio
+    from server import call_tool, memory_stores
+
+    with tempfile.TemporaryDirectory(prefix="home_scope_") as workdir:
+        home = Path(workdir) / "home"
+        other = Path(workdir) / "other"
+        home.mkdir()
+        other.mkdir()
+        with patch.object(Path, "home", return_value=home), patch.dict(os.environ, {}, clear=True):
+            memory_stores.clear()
+
+            def call(name: str, project: Path, **values) -> dict:
+                response = asyncio.run(call_tool(name, {"project_dir": str(project), **values}))
+                return assert_success(response[0].text)
+
+            local = call("memory", home, action="add", content="Private home workspace fact")
+            shared = call("memory", other, action="add", scope="global", content="Portable global fact")
+            elsewhere = call("memory_recall", other, mode="browse")
+            assert not elsewhere["results"]["project"]["entries"]
+            assert [entry["entry_id"] for entry in elsewhere["results"]["global"]["entries"]] == [shared["entry_id"]]
+            call("memory", other, action="remove", scope="global", entry_id=shared["entry_id"])
+            retained = call("memory_recall", home, scope="project", mode="get", entry_id=local["entry_id"])
+            assert retained["entries"][0]["content"] == "Private home workspace fact"
+            assert (home / ".improve-toolkit" / "memories" / "MEMORY.md").exists()
+
+
+def test_tool_scope_aliases_do_not_read_or_mutate_memory() -> None:
+    import asyncio
+    from server import call_tool, memory_stores
+
+    with tempfile.TemporaryDirectory(prefix="scope_alias_") as workdir:
+        root = Path(workdir)
+        shared = root / "shared"
+        shared.mkdir()
+        source = shared / "MEMORY.md"
+        content = render_entry("Existing private project fact", "m:1700000000:abcdef123456")
+        source.write_text(content, encoding="utf-8")
+        with patch.object(Path, "home", return_value=root / "home"), patch.dict(os.environ, {
+            "IMPROVE_MEMORY_DIR": str(shared), "IMPROVE_GLOBAL_MEMORY_DIR": str(shared),
+        }, clear=True):
+            memory_stores.clear()
+            for scope in ("project", "global"):
+                for name, arguments in (
+                    ("memory_recall", {"mode": "browse"}),
+                    ("memory", {"action": "add", "content": "Should not be saved"}),
+                ):
+                    response = asyncio.run(call_tool(name, {"project_dir": str(root), "scope": scope, **arguments}))
+                    data = json.loads(response[0].text)
+                    assert not data["success"], data
+                    assert "entries" not in data
+            assert source.read_text(encoding="utf-8") == content
+            assert list(shared.iterdir()) == [source]
+            assert not (root / ".improve-toolkit").exists()
+
+
 TESTS = [
+    test_home_workspace_memory_is_not_global,
+    test_tool_scope_aliases_do_not_read_or_mutate_memory,
+    test_global_scopes_defaults_isolation_and_capacity,
+    test_duplicate_ids_are_resolved_within_selected_scope,
     test_mutations_write_audit_records_for_success_and_failure,
     test_add_and_validation,
     test_security_validation,
     test_replace_and_remove,
-    test_ambiguous_match_and_limits,
     test_persistence,
+    test_invalid_entry_format_is_rejected_without_writing,
     test_unknown_action_and_missing_store,
-    test_recall_returns_relevant_compact_results,
+    test_recall_returns_relevant_results_with_count_limit,
     test_memory_schema_contract,
     test_codex_project_scoping,
-    test_store_uses_configured_storage_limits,
-    test_browse_get_and_budget_contract,
+    test_browse_get_and_serialized_count_contract,
     test_dispatch_passes_paging_arguments,
-    test_recall_configuration_errors_and_legacy_defaults_at_tool_boundary,
-    test_tool_budget_error_is_actionable_and_receipt_is_bounded,
-    test_removed_fields_and_non_boolean_startup_are_rejected,
+    test_invalid_startup_budget_returns_tool_error_in_both_scopes,
+    test_escaped_bodies_are_complete_in_receipts_and_recall,
+    test_unknown_fields_and_non_boolean_startup_are_rejected,
     test_quarantined_body_can_be_repaired_with_the_same_id,
 ]
 
 
 def main() -> None:
     try:
-        for test in TESTS:
-            test()
-            print(f"  PASS  {test.__name__}")
+        root = Path(os.environ[TEST_DIR_ENV])
+        with patch.object(Path, "home", return_value=root / "home"), patch.dict(os.environ, {
+            "IMPROVE_GLOBAL_MEMORY_DIR": str(root / "global-memory"),
+        }):
+            for test in TESTS:
+                test()
+                print(f"  PASS  {test.__name__}")
         print(f"\n{len(TESTS)} tests passed")
     finally:
         test_dir = os.environ.get(TEST_DIR_ENV)

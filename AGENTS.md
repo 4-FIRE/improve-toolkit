@@ -11,18 +11,25 @@ lives in `.codex-plugin/`, `.claude-plugin/`, `.mcp.json`,
 - `extensions/improve.ts` connects pi events and tools to the same Python hooks
   and MCP service. `package.json` declares pi resources; `npm test` exercises
   the adapter against real Python processes in temporary projects.
-- `scripts/` contains standard-library-only hook, path, migration, locking, and
+- `scripts/` contains standard-library-only hook, path, locking, and
   virtual-environment utilities. Unit tests live in `scripts/tests/`.
 - `servers/` contains the stdio MCP server, the `memory` tool, integration
   tests, launchers, and exact dependency pins.
 
-Runtime data belongs to the consuming project under
-`.improve-toolkit/{memories,logs,workbench}`. By default the plugin writes a
-nested `.gitignore` that ignores the entire runtime directory — including its
-own `.gitignore` file — so `.improve-toolkit/` is invisible to git and memory is
-local-only, not synced. The ignore file is recreated at every SessionStart.
-Projects can opt back into version-controlled memory with
-`IMPROVE_TRACK_MEMORIES=1`.
+Project runtime data lives under
+`.improve-toolkit/{memories,logs,workbench}` in the consuming project; existing
+project path overrides remain unchanged. Global memory defaults to
+`~/.improve-toolkit/global/memories` (`IMPROVE_GLOBAL_MEMORY_DIR` overrides that memory
+path). Global state and logs live under `~/.improve-toolkit/global`, independently of
+project paths. Global memory is local to the same OS user and machine and is
+shared across projects and hosts; project memory is not automatically moved there.
+
+By default the plugin writes a nested `.gitignore` that ignores the entire
+project runtime directory — including its own `.gitignore` file — so
+`.improve-toolkit/` is invisible to git and project memory is local-only, not
+synced. The ignore file is recreated at every SessionStart. Projects can opt
+back into version-controlled project memory with `IMPROVE_TRACK_MEMORIES=1`;
+this does not sync global memory.
 
 ## Build, Test, and Development Commands
 
@@ -74,7 +81,7 @@ repeat or broaden them only for new changes, failures or unresolved concerns.
 History follows concise Conventional Commit prefixes such as `feat:`, `fix:`,
 `refactor:`, `chore:`, and `style:`. Keep commits focused and imperative. Pull
 requests should explain behavior changes for both hosts, list commands run,
-link relevant issues, and call out migration or compatibility risks.
+link relevant issues, and call out storage or compatibility risks.
 Screenshots are only useful for visible host UI changes.
 
 ## Configuration & Release Notes

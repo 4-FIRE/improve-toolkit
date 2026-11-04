@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve and prepare project-scoped paths for Improve Toolkit."""
+"""Resolve and prepare project and global paths for Improve Toolkit."""
 
 from __future__ import annotations
 
@@ -19,18 +19,12 @@ RUNTIME_GITIGNORE_TRACKED = (
     "/workbench/",
     "/memories/*.lock",
     "/memories/.mem_*.tmp",
-    "/memories/.metadata_*.tmp",
-    "/memories/.migration_*.tmp",
-    "/memories/.migration-backup.json",
     "/memories/.summary-state.json",
     "/memories/.summary.dirty",
     "/memories/.summary_*.tmp",
     "/memories/.summary_dirty_*.tmp",
     "/memories/.summary_state_*.tmp",
 )
-
-# Backward-compatible alias for the default (local-only) ignore set.
-RUNTIME_GITIGNORE_LINES = RUNTIME_GITIGNORE_LOCAL
 
 _TRACK_MEMORIES_VALUES = {"1", "true", "yes", "on"}
 
@@ -128,49 +122,132 @@ def prepare_data_home(project_dir: Path | str | None = None) -> Path:
     preserved.
     """
     project_dir = Path(project_dir).expanduser() if project_dir is not None else get_project_dir()
+    validate_memory_scope_paths("project", project_dir)
     data_home = get_data_home(project_dir)
     data_home.mkdir(parents=True, exist_ok=True)
+    validate_memory_scope_paths("project", project_dir)
     _ensure_config(data_home)
-    active = _runtime_gitignore_lines(project_dir)
-    ignore_path = data_home / ".gitignore"
+    _write_runtime_gitignore(data_home, _runtime_gitignore_lines(project_dir))
+    return data_home
+
+
+def _write_runtime_gitignore(directory: Path, active: tuple[str, ...]) -> None:
+    """Refresh generated ignore rules while preserving custom rules."""
+    ignore_path = directory / ".gitignore"
     existing = ignore_path.read_text(encoding="utf-8") if ignore_path.exists() else ""
     existing_lines = existing.splitlines()
-    generated = (
-        set(RUNTIME_GITIGNORE_LOCAL)
-        | set(RUNTIME_GITIGNORE_TRACKED)
-        | {"!.gitignore"}  # legacy line from earlier releases
-    )
+    generated = set(RUNTIME_GITIGNORE_LOCAL) | set(RUNTIME_GITIGNORE_TRACKED)
     user_lines = [line for line in existing_lines if line not in generated]
     new_text = "\n".join(user_lines + list(active))
     if new_text and not new_text.endswith("\n"):
         new_text += "\n"
     if new_text != existing:
         ignore_path.write_text(new_text, encoding="utf-8")
-    return data_home
+
+
+def get_global_data_home() -> Path:
+    """Return fixed global state storage, independent of project overrides."""
+    return Path.home() / ".improve-toolkit" / "global"
+
+
+def get_global_memories_dir() -> Path:
+    """Resolve global memory, optionally overridden by IMPROVE_GLOBAL_MEMORY_DIR."""
+    return _path_from_env("IMPROVE_GLOBAL_MEMORY_DIR") or get_global_data_home() / "memories"
+
+
+def _case_insensitive_directory(directory: Path) -> bool:
+    """Probe existing names without creating files or assuming OS-wide casing rules."""
+    for candidate in (directory, *directory.parents):
+        alternate = candidate.with_name(candidate.name.swapcase()) if candidate.name else candidate
+        if alternate == candidate:
+            continue
+        try:
+            return candidate.samefile(alternate)
+        except FileNotFoundError:
+            return False
+    return os.name == "nt"
+
+
+def _directory_identities(path: Path) -> tuple[tuple[int, int, tuple[str, ...]], ...]:
+    """Identify a directory and its parents, including children not yet created."""
+    resolved = path.resolve()
+    missing = []
+    identities = []
+    for directory in (resolved, *resolved.parents):
+        try:
+            stat = directory.stat()
+        except FileNotFoundError:
+            missing.append(directory.name)
+            continue
+        if missing:
+            parts = tuple(reversed(missing))
+            if _case_insensitive_directory(directory):
+                parts = tuple(part.casefold() for part in parts)
+            identities.extend((stat.st_dev, stat.st_ino, parts[:length]) for length in range(len(parts), 0, -1))
+            missing.clear()
+        identities.append((stat.st_dev, stat.st_ino, ()))
+    return tuple(identities)
+
+
+def validate_memory_scope_paths(scope: str, project_dir: Path | str | None = None) -> None:
+    """Reject filesystem aliases; an unavailable peer scope cannot block this one."""
+    if scope not in {"project", "global"}:
+        raise ValueError("scope must be project or global.")
+
+    def identities(resolver, owner):
+        try:
+            return _directory_identities(resolver())
+        except (OSError, RuntimeError, ValueError) as exc:
+            if owner == scope:
+                raise ValueError(f"Cannot resolve {owner} memory paths: {exc}") from exc
+            return ()
+
+    global_data = identities(get_global_data_home, "global")
+    global_memory = identities(get_global_memories_dir, "global")
+    project_data = identities(lambda: get_data_home(project_dir), "project")
+    project_memory = identities(lambda: get_memories_dir(project_dir), "project")
+    # The home directory can also be a project; keep its memory project-scoped.
+    home_memory = identities(lambda: Path.home() / ".improve-toolkit" / "memories", "home")
+
+    def within(child, parent):
+        return bool(child and parent and parent[0] in child)
+
+    project_memories = (project_memory, home_memory) if scope == "global" else (project_memory,)
+    for directory in project_memories:
+        if (within(directory, global_memory) or within(global_memory, directory)
+                or within(global_data, directory) or within(directory, global_data)):
+            raise ValueError(
+                "Project and global memory paths overlap. Configure distinct "
+                "IMPROVE_MEMORY_DIR and IMPROVE_GLOBAL_MEMORY_DIR paths."
+            )
+    if within(project_data, global_data) or within(project_data, global_memory):
+        raise ValueError("Project runtime path overlaps global storage. Configure a distinct IMPROVE_DATA_DIR.")
+
+
+def prepare_global_memories_dir(project_dir: Path | str | None = None) -> Path:
+    """Prepare global memory as local-only, regardless of project tracking mode."""
+    validate_memory_scope_paths("global", project_dir)
+    data_home = get_global_data_home()
+    memories_dir = get_global_memories_dir()
+    for directory in (data_home, memories_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+    # Newly created names can reveal filesystem aliases (for example Unicode
+    # normalization) that could not be identified from their missing suffixes.
+    validate_memory_scope_paths("global", project_dir)
+    for directory in (data_home, memories_dir):
+        _write_runtime_gitignore(directory, RUNTIME_GITIGNORE_LOCAL)
+    return memories_dir
 
 
 def get_memories_dir(project_dir: Path | str | None = None) -> Path:
     """Return the shared, project-scoped memory directory.
 
-    Memory is intentionally host-neutral so Codex and Claude Code see the same
-    MEMORY.md and USER.md files.  IMPROVE_DATA_DIR keeps its historical
-    all-runtime-state override semantics; IMPROVE_MEMORY_DIR can override only
-    the memory store.
+    Memory is host-neutral so Codex, Claude Code and pi see the same
+    MEMORY.md and USER.md files. IMPROVE_DATA_DIR overrides all project runtime
+    state; IMPROVE_MEMORY_DIR overrides only the memory store.
     """
     override = _path_from_env("IMPROVE_MEMORY_DIR")
     if override is not None:
         return override
 
     return get_data_home(project_dir) / "memories"
-
-
-def get_legacy_memories_dirs(project_dir: Path | str | None = None) -> tuple[Path, ...]:
-    """Return pre-shared memory locations eligible for one-time migration."""
-    if _path_from_env("IMPROVE_MEMORY_DIR") or _path_from_env("IMPROVE_DATA_DIR"):
-        return ()
-
-    project_dir = Path(project_dir).expanduser() if project_dir is not None else get_project_dir()
-    return (
-        project_dir / ".claude" / "memories",
-        project_dir / ".codex" / "improve-toolkit" / "memories",
-    )

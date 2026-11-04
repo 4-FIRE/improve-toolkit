@@ -29,7 +29,11 @@ def test_hook_bytecode_cache() -> None:
                 if not key.startswith("IMPROVE_")
                 and key not in ("PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH")
             }
-            env.update(IMPROVE_PROJECT_DIR=str(root), IMPROVE_CACHE_DIR=str(root / "cache"))
+            env.update(
+                IMPROVE_PROJECT_DIR=str(root), IMPROVE_CACHE_DIR=str(root / "cache"),
+                HOME=str(root / "home"), USERPROFILE=str(root / "home"),
+                IMPROVE_GLOBAL_MEMORY_DIR=str(root / "global-memory"),
+            )
             prefix = root / "cache" / "pycache"
             args = []
             if mode.startswith("prefix_"):

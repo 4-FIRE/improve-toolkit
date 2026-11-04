@@ -32,7 +32,10 @@ async def run_test(host: str) -> None:
                 **os.environ,
                 "IMPROVE_HOST": host,
                 "CLAUDE_PROJECT_DIR": str(project_dir),
-                "IMPROVE_RECALL_CHAR_LIMIT": "384",
+                "IMPROVE_GLOBAL_MEMORY_DIR": str(project_dir / "global-memory"),
+                "HOME": str(project_dir / "home"),
+                "USERPROFILE": str(project_dir / "home"),
+                "IMPROVE_VENV_DIR": str(REPO_ROOT / "servers" / ".venv"),
                 "IMPROVE_PYTHON": str(VENV_PYTHON),
             },
         )
@@ -47,6 +50,16 @@ async def run_test(host: str) -> None:
                 assert tool_names == {"memory", "memory_recall"}, tool_names
                 schemas = {tool.name: tool.inputSchema for tool in tools.tools}
                 assert schemas["memory"]["properties"]["startup"]["type"] == "boolean"
+                for name, arguments in (
+                    ("memory", {"action": "add", "target": "memory", "content": "Fact"}),
+                    ("memory_recall", {"mode": "browse"}),
+                ):
+                    rejected = await session.call_tool(name, {
+                        **arguments, "scope": "project", "project_dir": str(project_dir),
+                        "unknown_field": "value",
+                    })
+                    assert rejected.isError, rejected
+                    assert "unknown_field" in rejected.content[0].text, rejected
 
                 print("Writing shared project memory...", flush=True)
                 result = await session.call_tool(
@@ -72,7 +85,7 @@ async def run_test(host: str) -> None:
                 recalled = await session.call_tool(
                     "memory_recall",
                     {
-                        "query": "MCP protocol smoke",
+                        "query": "MCP protocol smoke", "scope": "project",
                         "project_dir": str(project_dir),
                     },
                 )
@@ -82,23 +95,24 @@ async def run_test(host: str) -> None:
 
                 print("Browsing the summary index and reading by ID...", flush=True)
                 index = await session.call_tool(
-                    "memory_recall", {"mode": "browse", "project_dir": str(project_dir)},
+                    "memory_recall", {"mode": "browse", "scope": "project", "project_dir": str(project_dir)},
                 )
                 index_payload = json.loads(index.content[0].text)
                 assert index_payload["success"] is True, index_payload
                 assert "content" not in index_payload["entries"][0]
                 details = await session.call_tool(
                     "memory_recall", {
-                        "mode": "get", "entry_id": index_payload["entries"][0]["entry_id"],
-                        "project_dir": str(project_dir), "max_chars": 800,
+                        "mode": "get", "scope": "project", "entry_id": index_payload["entries"][0]["entry_id"],
+                        "project_dir": str(project_dir),
                     },
                 )
                 details_payload = json.loads(details.content[0].text)
                 assert details_payload["success"] is True, details_payload
                 assert details_payload["entries"][0]["content"] == "MCP protocol smoke test"
-                assert details_payload["returned_chars"] == len(details.content[0].text) <= 800
+                assert details_payload["returned_chars"] == len(details.content[0].text)
 
                 async def call(name: str, arguments: dict) -> dict:
+                    arguments = {"scope": "project", **arguments}
                     # Codex requires an explicit path; Claude uses its host environment.
                     if host == "codex":
                         arguments = {**arguments, "project_dir": str(project_dir)}
@@ -107,31 +121,59 @@ async def run_test(host: str) -> None:
                     data = json.loads(result.content[0].text)
                     if name == "memory_recall" and data.get("success"):
                         assert data["returned_chars"] == len(result.content[0].text)
-                        assert data["returned_chars"] <= arguments.get("max_chars", 512)
                     return data
 
-                print(f"Checking {host} search prefixes, progress and repair...", flush=True)
-                content = "chunkfact\n" + ('正文 "quoted"\\path\t\n' * 300).strip()
+                print(f"Checking {host} global memory and default two-scope lookup...", flush=True)
+                global_write = await session.call_tool("memory", {
+                    "scope": "global", "action": "add", "target": "user",
+                    "content": "MCP global preference", "project_dir": str(project_dir),
+                })
+                global_payload = json.loads(global_write.content[0].text)
+                assert global_payload["success"] and global_payload["scope"] == "global"
+                both = await session.call_tool("memory_recall", {
+                    "query": "MCP", "project_dir": str(project_dir),
+                })
+                both_payload = json.loads(both.content[0].text)
+                assert both_payload["success"], both_payload
+                assert both_payload["scope"] == "all"
+                assert both_payload["returned_chars"] == len(both.content[0].text)
+                for scope, expected in (("project", "MCP protocol smoke test"), ("global", "MCP global preference")):
+                    page = both_payload["results"][scope]
+                    assert page["scope"] == scope
+                    assert page["entries"][0]["content"] == expected
+                    assert page["returned_chars"] == len(json.dumps(page, ensure_ascii=False, separators=(",", ":")))
+
+                print(f"Checking {host} complete bodies, pagination and repair...", flush=True)
+                content = "fullfact\n" + ('正文 "quoted"\\path\t\n' * 3000).strip()
                 added = await call("memory", {"action": "add", "target": "memory", "content": content})
                 assert added["success"], added
-                search = await call("memory_recall", {"query": "chunkfact", "max_chars": 1100})
+                assert added["entry"]["content"] == content
+                search = await call("memory_recall", {"query": "fullfact"})
                 assert search["success"], search
-                assert search["entries"][0]["content_truncated"] is True
-                assert len(search["entries"][0]["content"]) >= 256
-                chunks = [search["entries"][0]["content"]]
-                offset = search["next_content_offset"]
-                while offset is not None:
-                    page = await call("memory_recall", {
-                        "mode": "get", "entry_id": added["entry_id"], "content_offset": offset,
-                        "expected_revision": search["revision"], "max_chars": 1100,
-                    })
-                    assert page["success"], page
-                    chunk = page["entries"][0]
-                    assert chunk["content_offset"] == offset
-                    assert len(chunk["content"]) >= min(256, len(content) - offset)
-                    chunks.append(chunk["content"])
-                    offset = page["next_content_offset"]
-                assert "".join(chunks) == content
+                assert search["entries"][0]["content"] == content
+                assert search["truncated"] is False
+                page = await call("memory_recall", {
+                    "mode": "get", "entry_id": added["entry_id"],
+                    "expected_revision": search["revision"],
+                })
+                assert page["success"] and page["entries"][0]["content"] == content
+                first = await call("memory_recall", {"mode": "browse", "limit": 1})
+                assert first["truncated"] is True and first["next_offset"] == 1
+                last = await call("memory_recall", {
+                    "mode": "browse", "limit": 1, "offset": first["next_offset"],
+                    "expected_revision": first["revision"],
+                })
+                assert last["success"] and last["truncated"] is False
+                assert last["next_offset"] is None
+                assert {first["entries"][0]["entry_id"], last["entries"][0]["entry_id"]} == {
+                    payload["entry_id"], added["entry_id"],
+                }
+                global_large = await call("memory", {
+                    "action": "add", "target": "user", "content": content, "scope": "global",
+                })
+                assert global_large["success"] and global_large["entry"]["content"] == content
+                global_found = await call("memory_recall", {"query": "fullfact", "scope": "global"})
+                assert global_found["entries"][0]["content"] == content
                 invalid = await call("memory_recall", {
                     "mode": "browse", "offset": 999, "expected_revision": search["revision"],
                 })
@@ -148,11 +190,12 @@ async def run_test(host: str) -> None:
                 assert repaired["success"], repaired
                 assert repaired["entry_id"] == added["entry_id"]
                 found = await call("memory_recall", {
-                    "mode": "get", "entry_id": repaired["entry_id"], "max_chars": 1100,
+                    "mode": "get", "entry_id": repaired["entry_id"],
                 })
                 assert found["success"] and found["quarantined_count"] == 0
                 assert found["entries"][0]["startup"] is False
-                assert not (path.parent / "METADATA.jsonl").exists()
+                assert found["entries"][0]["content"] == content
+                assert repaired["entry"]["content"] == content
 
 
 
@@ -180,6 +223,9 @@ async def test_foreign_virtualenv() -> None:
             "PYTHONNOUSERSITE": "1",
             "IMPROVE_HOST": "pi",
             "IMPROVE_PROJECT_DIR": str(root),
+            "HOME": str(root / "home"),
+            "USERPROFILE": str(root / "home"),
+            "IMPROVE_GLOBAL_MEMORY_DIR": str(root / "global-memory"),
             "IMPROVE_CACHE_DIR": "cache",
             "IMPROVE_VENV_DIR": str(VENV_PYTHON.parent.parent),
         }

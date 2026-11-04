@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent.parent / "session_context.py"
 
@@ -103,7 +104,27 @@ def test_import_has_no_runtime_side_effects():
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def test_global_path_loop_does_not_break_session_context():
+    with tempfile.TemporaryDirectory(prefix="sc_loop_") as workdir:
+        root = Path(workdir)
+        loop = root / "loop"
+        try:
+            loop.symlink_to(loop, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            return
+        with patch.dict(os.environ, {
+            "HOME": str(root / "home"), "USERPROFILE": str(root / "home"),
+            "IMPROVE_GLOBAL_MEMORY_DIR": str(loop),
+        }):
+            for host in ("claude", "codex"):
+                result = run_hook(root, host)["hookSpecificOutput"]
+                assert result["hookEventName"] == "SessionStart"
+                assert isinstance(result["additionalContext"], str)
+                assert (root / ".improve-toolkit" / ".gitignore").is_file()
+
+
 ALL_TESTS = [
+    test_global_path_loop_does_not_break_session_context,
     test_runtime_data_home_created_without_workbench,
     test_codex_runtime_data_home_created,
     test_hosts_emit_session_start_context,

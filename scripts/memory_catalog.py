@@ -14,8 +14,6 @@ from typing import Literal
 
 from file_ops import atomic_write_text, file_lock
 from memory_format import (
-    MEMORY_CHAR_LIMIT,
-    USER_CHAR_LIMIT,
     char_count,
     join_entries,
     new_entry_id,
@@ -24,21 +22,13 @@ from memory_format import (
     unix_timestamp,
 )
 
-from memory_upgrade import upgrade_memory_files
-
-
 Target = Literal["memory", "user"]
 SummaryStatus = Literal["current", "unavailable"]
 RecallMode = Literal["relevant", "exact", "browse", "get"]
 
 DEFAULT_SUMMARY_CHAR_LIMIT = 800
-DEFAULT_RECALL_CHAR_LIMIT = 2400
 DEFAULT_RECALL_LIMIT = 5
-MIN_RECALL_CHAR_LIMIT = 512
-MAX_RECALL_CHAR_LIMIT = 12000
-MIN_CONTENT_CHUNK_CHARS = 256
 ENTRY_SUMMARY_CHAR_LIMIT = 120
-RECEIPT_CONTENT_CHAR_LIMIT = 1200
 LOCK_TIMEOUT_SECONDS = 15.0
 LOCK_POLL_INTERVAL = 0.1
 
@@ -87,13 +77,11 @@ class MemoryCatalogError(RuntimeError):
         *,
         retryable: bool = False,
         committed: bool = False,
-        required_max_chars: int | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.retryable = retryable
         self.committed = committed
-        self.required_max_chars = required_max_chars
 
 
 @dataclass(frozen=True)
@@ -102,7 +90,6 @@ class MemoryChange:
     target: Target
     content: str | None = None
     entry_id: str | None = None
-    old_text: str | None = None
     startup: bool | None = None
 
 
@@ -122,7 +109,6 @@ class ApplyResult:
     entry_id: str | None
     revision: str
     usage_chars: int
-    limit_chars: int
     message: str
     entry: MemoryEntry | None = None
     entry_count: int = 0
@@ -147,7 +133,7 @@ class RecallResult:
     truncated: bool
     quarantined_count: int = 0
     next_offset: int | None = None
-    next_content_offset: int | None = None
+    scope: str | None = None
 
     @property
     def returned_chars(self) -> int:
@@ -164,8 +150,9 @@ class RecallResult:
             "truncated": self.truncated,
             "quarantined_count": self.quarantined_count,
             "next_offset": self.next_offset,
-            "next_content_offset": self.next_content_offset,
         }
+        if self.scope is not None:
+            payload["scope"] = self.scope
         while True:
             serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
             if payload["returned_chars"] == len(serialized):
@@ -174,9 +161,9 @@ class RecallResult:
 
 
 def memory_entry_payload(
-    entry: MemoryEntry, *, summary_only: bool = False, content_limit: int | None = None,
+    entry: MemoryEntry, *, summary_only: bool = False,
 ) -> dict[str, object]:
-    """Render a bounded view without rewriting legacy metadata on disk."""
+    """Render a summary or complete body without rewriting metadata on disk."""
     payload: dict[str, object] = {
         "entry_id": entry.entry_id,
         "target": entry.target,
@@ -187,13 +174,11 @@ def memory_entry_payload(
         payload["detail"] = "summary"
         return payload
     payload.update({
-        "content": entry.content if content_limit is None else entry.content[:content_limit],
+        "content": entry.content,
         "startup": entry.startup,
     })
     if entry.updated_at is not None:
         payload["updated_at"] = entry.updated_at
-    if content_limit is not None and len(entry.content) > content_limit:
-        payload["content_truncated"] = True
     return payload
 
 
@@ -217,15 +202,6 @@ def _sha256_text(content: str) -> str:
     return "sha256:" + hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
-def _content_hash(content: str) -> str:
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()
-
-
-def _derived_entry_id(target: Target, content: str) -> str:
-    digest = hashlib.sha256(f"{target}\0{content}".encode("utf-8")).hexdigest()[:12]
-    return ("u:" if target == "user" else "m:") + digest
-
-
 def _env_positive_int(name: str, default: int) -> int:
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -237,14 +213,6 @@ def _env_positive_int(name: str, default: int) -> int:
     if value <= 0:
         raise ValueError(f"{name} must be a positive integer.")
     return value
-
-
-def _env_recall_char_limit() -> int:
-    try:
-        configured = _env_positive_int("IMPROVE_RECALL_CHAR_LIMIT", DEFAULT_RECALL_CHAR_LIMIT)
-    except ValueError as exc:
-        raise MemoryCatalogError("INVALID_CONFIGURATION", str(exc)) from exc
-    return min(MAX_RECALL_CHAR_LIMIT, max(MIN_RECALL_CHAR_LIMIT, configured))
 
 
 def scan_memory_content(content: str) -> str | None:
@@ -266,23 +234,12 @@ class MemoryCatalog:
         *,
         memory_dir: Path,
         data_home: Path,
-        memory_char_limit: int | None = None,
-        user_char_limit: int | None = None,
         summary_char_limit: int | None = None,
-        recall_char_limit: int | None = None,
+        scope: str | None = None,
     ) -> None:
+        self.scope = scope
         self.memory_dir = Path(memory_dir)
         self.data_home = Path(data_home)
-        self.memory_char_limit = (
-            memory_char_limit
-            if memory_char_limit is not None
-            else _env_positive_int("IMPROVE_MEMORY_CHAR_LIMIT", MEMORY_CHAR_LIMIT)
-        )
-        self.user_char_limit = (
-            user_char_limit
-            if user_char_limit is not None
-            else _env_positive_int("IMPROVE_USER_CHAR_LIMIT", USER_CHAR_LIMIT)
-        )
         self.summary_char_limit = (
             summary_char_limit
             if summary_char_limit is not None
@@ -290,11 +247,6 @@ class MemoryCatalog:
                 "IMPROVE_STARTUP_SUMMARY_LIMIT",
                 DEFAULT_SUMMARY_CHAR_LIMIT,
             )
-        )
-        self.recall_char_limit = (
-            recall_char_limit
-            if recall_char_limit is not None
-            else _env_recall_char_limit()
         )
 
     def startup_snapshot(self) -> SummarySnapshot:
@@ -348,7 +300,6 @@ class MemoryCatalog:
             if snapshot.status == "current":
                 return snapshot
             logging.getLogger(__name__).warning("Rebuilding memory summary: %s", snapshot.reason)
-            self._upgrade_legacy()
             fingerprint = self._source_fingerprint()
             records = self._reconcile_entries()
             revision = self._revision_for(records)
@@ -371,13 +322,11 @@ class MemoryCatalog:
         target: Literal["all", "memory", "user"] = "all",
         mode: RecallMode = "relevant",
         limit: int = DEFAULT_RECALL_LIMIT,
-        max_chars: int | None = None,
         entry_id: str | None = None,
         offset: int = 0,
-        content_offset: int = 0,
         expected_revision: str | None = None,
     ) -> RecallResult:
-        """Search, browse a complete index, or read one entry in bounded pages."""
+        """Search or browse by entry count, or read one complete entry."""
         if target not in ("all", "memory", "user"):
             raise MemoryCatalogError("INVALID_REQUEST", f"Invalid target: {target}")
         if mode not in ("relevant", "exact", "browse", "get"):
@@ -386,27 +335,18 @@ class MemoryCatalog:
             raise MemoryCatalogError("INVALID_REQUEST", "query is required for keyword search.")
         if type(limit) is not int or not 1 <= limit <= 20:
             raise MemoryCatalogError("INVALID_REQUEST", "limit must be between 1 and 20.")
-        active_char_limit = self.recall_char_limit if max_chars is None else max_chars
-        if (
-            type(active_char_limit) is not int
-            or not MIN_RECALL_CHAR_LIMIT <= active_char_limit <= MAX_RECALL_CHAR_LIMIT
-        ):
-            raise MemoryCatalogError(
-                "INVALID_REQUEST",
-                f"max_chars must be between {MIN_RECALL_CHAR_LIMIT} and {MAX_RECALL_CHAR_LIMIT}.",
-            )
-        if any(type(value) is not int or value < 0 for value in (offset, content_offset)):
-            raise MemoryCatalogError("INVALID_REQUEST", "Offsets must be non-negative integers.")
+        if type(offset) is not int or offset < 0:
+            raise MemoryCatalogError("INVALID_REQUEST", "offset must be a non-negative integer.")
         if mode == "get":
             if not isinstance(entry_id, str) or not entry_id:
                 raise MemoryCatalogError("INVALID_REQUEST", "entry_id is required for mode=get.")
             if query or offset:
                 raise MemoryCatalogError("INVALID_REQUEST", "mode=get does not accept query, filters or offset.")
-        elif entry_id is not None or content_offset:
-            raise MemoryCatalogError("INVALID_REQUEST", "entry_id and content_offset require mode=get.")
+        elif entry_id is not None:
+            raise MemoryCatalogError("INVALID_REQUEST", "entry_id requires mode=get.")
         if mode == "browse" and query:
             raise MemoryCatalogError("INVALID_REQUEST", "mode=browse lists summaries; omit query.")
-        if (offset or content_offset) and not expected_revision:
+        if offset and not expected_revision:
             raise MemoryCatalogError(
                 "INVALID_REQUEST", "Continuation requires expected_revision from the previous page.",
             )
@@ -420,7 +360,6 @@ class MemoryCatalog:
             lock_path, timeout=LOCK_TIMEOUT_SECONDS, poll_interval=LOCK_POLL_INTERVAL,
             description=f"memory catalog lock {lock_path}",
         ):
-            self._upgrade_legacy()
             fingerprint = self._source_fingerprint()
             records = self._reconcile_entries()
             revision = self._revision_for(records)
@@ -445,8 +384,9 @@ class MemoryCatalog:
             threat = _entry_threat(entry)
             if threat:
                 raise MemoryCatalogError("UNSAFE_CONTENT", _quarantine_message(threat))
-            return self._entry_page(
-                entry, revision, content_offset, active_char_limit, quarantined_count,
+            return RecallResult(
+                success=True, entries=(memory_entry_payload(entry),), revision=revision,
+                truncated=False, quarantined_count=quarantined_count, scope=self.scope,
             )
 
         query_terms = self._search_terms(query)
@@ -462,88 +402,16 @@ class MemoryCatalog:
         if offset > len(ranked):
             raise MemoryCatalogError("INVALID_REQUEST", "offset exceeds the matching entry count.")
 
-        selected: list[dict[str, object]] = []
-        position = offset
-
-        def page(items: list[dict[str, object]], end: int) -> RecallResult:
-            return RecallResult(
-                success=True, entries=tuple(items), revision=revision,
-                truncated=end < len(ranked),
-                quarantined_count=quarantined_count,
-                next_offset=end if end < len(ranked) else None,
-            )
-
-        for _, _, entry in ranked[offset:]:
-            if len(selected) >= limit:
-                break
-            view = memory_entry_payload(entry, summary_only=mode == "browse")
-            candidate = page([*selected, view], position + 1)
-            if candidate.returned_chars > active_char_limit:
-                if selected:
-                    break
-                if mode != "browse":
-                    # Search always returns content; the first long hit is a useful
-                    # prefix, with independent continuations for its body and ranking.
-                    return self._entry_page(
-                        entry, revision, 0, active_char_limit, quarantined_count,
-                        next_offset=position + 1 if position + 1 < len(ranked) else None,
-                    )
-                raise MemoryCatalogError(
-                    "BUDGET_TOO_SMALL",
-                    f"Increase max_chars to at least {candidate.returned_chars} for this summary.",
-                    required_max_chars=candidate.returned_chars,
-                )
-            selected.append(view)
-            position += 1
-        return page(selected, position)
-
-    @staticmethod
-    def _entry_page(
-        entry: MemoryEntry, revision: str, offset: int, max_chars: int, quarantined_count: int,
-        *, next_offset: int | None = None,
-    ) -> RecallResult:
-        """Read contiguous content chunks without dropping a long entry."""
-        if offset > len(entry.content):
-            raise MemoryCatalogError("INVALID_REQUEST", "content_offset exceeds entry length.")
-        base = memory_entry_payload(entry)
-
-        def page(end: int) -> RecallResult:
-            partial = offset > 0 or end < len(entry.content)
-            view = {
-                **base, "content": entry.content[offset:end],
-                "content_offset": offset, "content_truncated": partial,
-            }
-            return RecallResult(
-                success=True, entries=(view,), revision=revision,
-                truncated=partial or next_offset is not None, quarantined_count=quarantined_count,
-                next_offset=next_offset,
-                next_content_offset=end if end < len(entry.content) else None,
-            )
-
-        # Measure JSON escaping as well as text. Binary search finds a fitting
-        # contiguous prefix; even control characters cannot exceed the budget.
-        # The final page has different framing (null offset / false flag), so
-        # test it separately before searching the monotonic partial-page range.
-        complete = page(len(entry.content))
-        if complete.returned_chars <= max_chars:
-            return complete
-        low = min(offset + MIN_CONTENT_CHUNK_CHARS, len(entry.content))
-        high = len(entry.content) - 1
-        minimum = page(low)
-        if minimum.returned_chars > max_chars:
-            raise MemoryCatalogError(
-                "BUDGET_TOO_SMALL",
-                f"Increase max_chars to at least {minimum.returned_chars} for this entry's "
-                f"metadata and {low - offset} content characters.",
-                required_max_chars=minimum.returned_chars,
-            )
-        while low < high:
-            middle = (low + high + 1) // 2
-            if page(middle).returned_chars <= max_chars:
-                low = middle
-            else:
-                high = middle - 1
-        return page(low)
+        selected = ranked[offset:offset + limit]
+        end = offset + len(selected)
+        return RecallResult(
+            success=True,
+            entries=tuple(memory_entry_payload(entry, summary_only=mode == "browse")
+                          for _, _, entry in selected),
+            revision=revision, scope=self.scope, truncated=end < len(ranked),
+            quarantined_count=quarantined_count,
+            next_offset=end if end < len(ranked) else None,
+        )
 
     def apply(
         self,
@@ -561,7 +429,6 @@ class MemoryCatalog:
             poll_interval=LOCK_POLL_INTERVAL,
             description=f"memory catalog lock {lock_path}",
         ):
-            self._upgrade_legacy()
             fingerprint = self._source_fingerprint()
             records = self._reconcile_entries()
             current_revision = self._revision_for(records)
@@ -605,8 +472,6 @@ class MemoryCatalog:
                 message = "Entry removed."
             changed_id = selected.entry_id
             target_entries = [entry.content for entry in records if entry.target == change.target]
-            if change.action != "remove" and message != "Entry already exists.":
-                self._check_storage_limit(change.target, target_entries)
             summary_text = self._build_summary(records)
             if fingerprint != self._source_fingerprint():
                 raise MemoryCatalogError("REVISION_CONFLICT", "Memory files changed during the write.", retryable=True)
@@ -647,7 +512,6 @@ class MemoryCatalog:
             entry_id=changed_id,
             revision=revision,
             usage_chars=char_count(target_entries),
-            limit_chars=self._char_limit(change.target),
             message=message,
             entry=selected if change.action != "remove" else None,
             entry_count=len(target_entries),
@@ -673,13 +537,10 @@ class MemoryCatalog:
                     "UNSAFE_CONTENT",
                     f"Unsafe memory content: {readable_threat}",
                 )
-        if change.action in ("replace", "remove") and not (
-            change.entry_id or (change.old_text or "").strip()
+        if change.action in ("replace", "remove") and (
+            not isinstance(change.entry_id, str) or not change.entry_id.strip()
         ):
-            raise MemoryCatalogError(
-                "INVALID_REQUEST",
-                "entry_id or old_text is required.",
-            )
+            raise MemoryCatalogError("INVALID_REQUEST", "entry_id is required.")
         if change.startup is not None and type(change.startup) is not bool:
             raise MemoryCatalogError("INVALID_REQUEST", "startup must be a boolean.")
 
@@ -699,30 +560,11 @@ class MemoryCatalog:
     ) -> MemoryEntry | None:
         if change.action == "add":
             return None
-        if change.entry_id:
-            match = next(
-                (
-                    entry
-                    for entry in records
-                    if entry.entry_id == change.entry_id and entry.target == change.target
-                ),
-                None,
-            )
-            return match
-
-        old_text = " ".join((change.old_text or "").split())
-        matches = [
-            entry
-            for entry in records
-            if entry.target == change.target
-            and old_text in " ".join(entry.content.split())
-        ]
-        if len(matches) > 1:
-            raise MemoryCatalogError(
-                "AMBIGUOUS_SELECTOR",
-                "Multiple entries matched old_text; recall and use entry_id.",
-            )
-        return matches[0] if matches else None
+        return next(
+            (entry for entry in records
+             if entry.entry_id == change.entry_id and entry.target == change.target),
+            None,
+        )
 
     def _path_for(self, target: Target) -> Path:
         return self.memory_dir / ("USER.md" if target == "user" else "MEMORY.md")
@@ -736,46 +578,20 @@ class MemoryCatalog:
         except (OSError, UnicodeError) as exc:
             raise MemoryCatalogError("STORAGE_ERROR", f"Cannot read {path}: {exc}") from exc
 
-    def _read_entries(self, target: Target) -> list[str]:
-        return [entry.content for entry in parse_entries(self._read_source(target))]
-
-    def _upgrade_legacy(self) -> None:
-        has_metadata = (self.memory_dir / "METADATA.jsonl").exists()
-        try:
-            upgrade_memory_files(self.memory_dir)
-        except (OSError, UnicodeError, ValueError) as exc:
-            code = "MIGRATION_ERROR" if has_metadata else (
-                "INVALID_FORMAT" if isinstance(exc, ValueError) else "STORAGE_ERROR"
-            )
-            raise MemoryCatalogError(code, f"Cannot migrate memory in {self.memory_dir}: {exc}", retryable=isinstance(exc, OSError)) from exc
-
     def _reconcile_entries(self) -> list[MemoryEntry]:
         records: list[MemoryEntry] = []
         used_ids: set[str] = set()
-        parsed = {}
-        reserved_ids: set[str] = set()
         for target in ("user", "memory"):
             try:
                 entries = parse_entries(self._read_source(target))
             except ValueError as exc:
                 raise MemoryCatalogError("INVALID_FORMAT", f"{self._path_for(target)}: {exc}") from exc
-            parsed[target] = entries
             for index, entry in enumerate(entries, 1):
-                if entry.entry_id:
-                    if entry.entry_id in reserved_ids:
-                        raise MemoryCatalogError("INVALID_FORMAT", f"{self._path_for(target)} entry {index}: duplicate id {entry.entry_id}.")
-                    reserved_ids.add(entry.entry_id)
-        for target, entries in parsed.items():
-            for entry in entries:
-                entry_id = entry.entry_id or _derived_entry_id(target, entry.content)
-                suffix = 1
-                base_id = entry_id
-                while entry_id in used_ids or (entry.entry_id is None and entry_id in reserved_ids):
-                    entry_id = f"{base_id}-{suffix}"
-                    suffix += 1
-                used_ids.add(entry_id)
+                if entry.entry_id in used_ids:
+                    raise MemoryCatalogError("INVALID_FORMAT", f"{self._path_for(target)} entry {index}: duplicate id {entry.entry_id}.")
+                used_ids.add(entry.entry_id)
                 records.append(MemoryEntry(
-                    entry_id, target, entry.content, self._summary_cue(entry.content), entry.startup, entry.raw, entry.updated_at,
+                    entry.entry_id, target, entry.content, self._summary_cue(entry.content), entry.startup, entry.raw, entry.updated_at,
                 ))
         return records
 
@@ -787,26 +603,15 @@ class MemoryCatalog:
 
     def _source_fingerprint(self) -> dict[str, list[int] | None]:
         result: dict[str, list[int] | None] = {}
-        for name in ("MEMORY.md", "USER.md", "METADATA.jsonl"):
+        for name in ("MEMORY.md", "USER.md"):
             path = self.memory_dir / name
             try:
                 stat = path.stat()
             except FileNotFoundError:
-                if name != "METADATA.jsonl":
-                    result[name] = None
+                result[name] = None
             else:
                 result[name] = [stat.st_size, stat.st_mtime_ns]
         return result
-
-    def _char_limit(self, target: Target) -> int:
-        return self.user_char_limit if target == "user" else self.memory_char_limit
-
-    def _check_storage_limit(self, target: Target, entries: list[str]) -> None:
-        if char_count(entries) > self._char_limit(target):
-            raise MemoryCatalogError(
-                "LIMIT_EXCEEDED",
-                f"The change would exceed the limit for {target} memory.",
-            )
 
     @staticmethod
     def _summary_cue(content: str, limit: int = ENTRY_SUMMARY_CHAR_LIMIT) -> str:

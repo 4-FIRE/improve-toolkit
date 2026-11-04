@@ -12,8 +12,11 @@ runpy.run_path(str(Path(__file__).with_name("python_cache.py")))
 from memory_catalog import MemoryCatalog
 from runtime_paths import (
     get_data_home,
-    get_legacy_memories_dirs,
+    get_global_data_home,
+    get_global_memories_dir,
     get_memories_dir as resolve_memories_dir,
+    prepare_global_memories_dir,
+    validate_memory_scope_paths,
 )
 
 
@@ -28,45 +31,54 @@ def get_memories_dir() -> Path:
     return resolve_memories_dir()
 
 
+def _load_scope(*, global_scope: bool) -> str:
+    """Load one bounded brief without creating an absent memory store."""
+    validate_memory_scope_paths("global" if global_scope else "project")
+    memories_dir = get_global_memories_dir() if global_scope else get_memories_dir()
+    has_memory_state = any(
+        (memories_dir / name).exists()
+        for name in (
+            "MEMORY.md",
+            "USER.md",
+            "SUMMARY.md",
+            ".summary.dirty",
+            ".summary-state.json",
+        )
+    )
+    if not has_memory_state:
+        return ""
+
+    if global_scope:
+        catalog = MemoryCatalog(
+            memory_dir=memories_dir,
+            data_home=get_global_data_home(),
+        )
+    else:
+        catalog = MemoryCatalog(memory_dir=memories_dir, data_home=get_data_home())
+    snapshot = catalog.startup_snapshot()
+    if snapshot.status != "current":
+        if global_scope:
+            prepare_global_memories_dir()
+        snapshot = catalog.ensure_startup_snapshot()
+    return snapshot.text if snapshot.status == "current" else UNAVAILABLE_BRIEF
+
+
 def main():
     # Windows defaults stdout to GBK; force UTF-8 when the stream supports it.
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if reconfigure is not None:
         reconfigure(encoding="utf-8")
 
-    memories_dir = get_memories_dir()
-    catalog = MemoryCatalog(
-        memory_dir=memories_dir,
-        data_home=get_data_home(),
-    )
-    snapshot = catalog.startup_snapshot()
-    has_memory_state = any(
-        (memories_dir / name).exists()
-        for name in (
-            "MEMORY.md",
-            "USER.md",
-            "METADATA.jsonl",
-            "SUMMARY.md",
-            ".summary.dirty",
-            ".summary-state.json",
-        )
-    )
-    if snapshot.status != "current" and has_memory_state:
+    contexts = []
+    for scope, global_scope in (("project", False), ("global", True)):
         try:
-            snapshot = catalog.ensure_startup_snapshot()
+            brief = _load_scope(global_scope=global_scope)
         except Exception:
             traceback.print_exc(file=sys.stderr)
-
-    has_memory_state = has_memory_state or any(
-        (legacy_dir / name).is_file()
-        for legacy_dir in get_legacy_memories_dirs()
-        for name in ("MEMORY.md", "USER.md")
-    )
-    context = (
-        snapshot.text
-        if snapshot.status == "current"
-        else UNAVAILABLE_BRIEF if has_memory_state else ""
-    )
+            brief = UNAVAILABLE_BRIEF
+        if brief:
+            contexts.append(f"Memory scope: {scope}\n{brief}")
+    context = "\n\n".join(contexts)
 
     output = {
         "hookSpecificOutput": {

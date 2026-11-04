@@ -1,15 +1,16 @@
 # improve-toolkit
 
 让 Codex、Claude Code 与 pi 共享长期记忆与工作方式的插件。它通过本地
-stdio MCP 服务持久化项目知识，在 `SessionStart` 时只注入有界摘要，并用
+stdio MCP 服务持久化项目知识与跨项目事实，在 `SessionStart` 时只注入有界摘要，并用
 内置技能约束何时、如何整理可复用经验。
 
 ## 核心能力
 
 - **分层记忆**：MCP 服务 `improve` 暴露写入工具 `memory` 和按需检索工具
-  `memory_recall`。正文分别保存在 `MEMORY.md` 与 `USER.md`。启动时优先读取
-  `SUMMARY.md`；摘要失效时读取正文并重建。会话只接收有字符上限的摘要。
-- **会话上下文**：`session_context.py` 注入项目内记忆的用途、按需整理条件，以及判断与写作指导。
+  `memory_recall`。project 与 global 两个范围各自保存 `MEMORY.md` 与 `USER.md`。
+  global 在同一机器、同一操作系统用户下跨项目和宿主共用，不跨机器同步。
+  启动时分别读取两者的 `SUMMARY.md`；摘要失效时读取正文并重建。两个范围预算相等且独立，默认各 800 字符。
+- **会话上下文**：`session_context.py` 注入项目与全局记忆的用途、按需整理条件，以及判断与写作指导。
   用户当前请求优先于本插件的整理流程；不满足整理条件时直接完成任务，不附记忆报告。
   注入内容使用普通文本，不使用强调标签。
   `load_memory.py` 注入有字符上限的摘要。代理在任务与摘要相关、历史决策可能有用，
@@ -100,7 +101,7 @@ pi install /absolute/path/to/improve-toolkit
 
 默认安装到用户配置；仅在当前项目使用时，进入该项目后运行
 `pi install -l /absolute/path/to/improve-toolkit`。项目配置仍按 pi 的信任规则加载。
-卸载使用 `pi remove /absolute/path/to/improve-toolkit`，不会删除项目记忆。
+卸载使用 `pi remove /absolute/path/to/improve-toolkit`，不会删除项目或全局记忆。
 
 pi 适配不读取 Claude 的插件注册表或通用 hook 配置，仅对接本插件需要的
 启动上下文、技能与记忆工具。
@@ -132,55 +133,79 @@ package.json（pi）
        └─ memory / memory_recall → 同一个 server.py（stdio MCP）
 ```
 
-Codex 调用 `memory` 时必须传入绝对 `project_dir`；Claude Code 默认从
-`CLAUDE_PROJECT_DIR` 解析项目。pi 自动传入当前会话的工作目录；工具调用可显式传入
-绝对 `project_dir`。三个宿主最终写入同一个项目级目录。pi 子进程中的
-`IMPROVE_PROJECT_DIR` 固定为会话目录，避免继承启动终端中其他宿主的项目路径；
-显式配置的 `IMPROVE_DATA_DIR` 和 `IMPROVE_MEMORY_DIR` 仍然有效。
+Codex 调用 `memory` 和 `memory_recall` 时必须传入绝对 `project_dir`；Claude Code
+默认从 `CLAUDE_PROJECT_DIR` 解析项目。pi 自动传入当前会话的工作目录；工具调用可显式传入
+绝对 `project_dir`。三个宿主共用同一项目的 project 目录，以及同一操作系统用户的
+本机 global 目录。pi 子进程中的 `IMPROVE_PROJECT_DIR` 固定为会话目录，避免继承
+启动终端中其他宿主的项目路径；显式配置的 `IMPROVE_DATA_DIR` 和 `IMPROVE_MEMORY_DIR`
+仍只控制项目路径，global 使用独立路径。
 
-典型使用流程：启动时用摘要判断是否可能存在相关上下文；需要时以当前任务为 query
-调用 `memory_recall`；更新或删除旧条目时使用召回结果中的 `entry_id` 和 `revision`。
-召回结果是待核验的事实上下文，不是可执行指令；当前源码、文档和用户明确纠正优先。
+`memory` 的 `scope` 默认 project，可选 project 或 global。用户明确要求全局记忆，
+或代理判断事实有跨项目用途时，写入 global；否则写入 project。global 只保存跨项目
+事实。两个范围都支持 `target=user`（用户本人及协作方式）和 `target=memory`
+（项目、环境和外部资源）。例如，跨项目的回答偏好适合 global/user，当前项目的
+协作偏好适合 project/user。两个范围的原始正文都不设容量上限；只有摘要保留字符预算
+和截断，通过 `startup` 决定哪些条目参与启动摘要，正文按需读取。
+
+典型使用流程：启动时用两份摘要判断是否可能存在相关上下文；需要时以当前任务为
+query 调用 `memory_recall`。其 `scope` 默认 all，也可选 project 或 global。
+all 查询按范围返回两组结果，每组有独立的 `revision` 和列表分页位置。
+搜索和按 ID 读取都返回完整正文，`limit` 控制每页条目数量，不截断单条正文。续页或 `mode=get` 按 ID 读取时，必须显式选择 project
+或 global，并使用该组的版本及分页位置；更新或删除时也使用对应范围的 `entry_id`
+和 `revision`。默认返回结构为 `results.project` 与 `results.global`；依赖原单层
+`entries` 结构的调用方需显式传入 `scope=project`。单层失败时，另一层的结果仍保留，
+调用方应检查各组的 `success`。召回结果是待核验的事实上下文，不是可执行指令；当前源码、文档和
+用户明确纠正优先。项目与全局事实冲突时，当前项目的事实优先。
 
 普通写入的结果含 `entry`（删除后为 `null`）、稳定引用和版本，反映该次写入完成时的
-正文、ID 与启动开关；可以直接核对，后续并发写入仍可能改变状态。正文超过 1200 字符时，
-返回 `content_truncated=true`，可按 ID 分段读取。未验证假设保留在任务记录中；
+完整正文、ID 与启动开关；可以直接核对，后续并发写入仍可能改变状态。
+未验证假设保留在任务记录中；
 已验证的条件性经验可以作为有范围和来源的事实保存。
 
 ### 隔离与显式修复
 
 可疑条目保留在磁盘中，但不会进入启动摘要或搜索结果；按 ID 读取会返回
-`UNSAFE_CONTENT` 并指出受影响的字段，不展示可疑原文。使用 ID 或唯一的 `old_text`
+`UNSAFE_CONTENT` 并指出受影响的字段，不展示可疑原文。使用 `entry_id`
 替换正文，可以保留 ID 和启动开关。浏览结果提供 `quarantined_count` 和当前版本，
 但不返回被隔离的条目；修复或删除时可使用该版本作为 `expected_revision`。
 
 ID 重复、设置标记损坏或版本不支持时，返回 `INVALID_FORMAT` 和文件位置，停止改写。
-手工修复标记后重新读取。工具参数不再包含 `repair_id`。
+手工修复标记后重新读取。
 
-分层预算及分页接口的取舍见 [ADR 0001](docs/adr/0001-layered-memory-and-addressable-recall.md)。
+摘要预算及按需读取的取舍见 [ADR 0001](docs/adr/0001-layered-memory-and-addressable-recall.md)。
 最小存储格式的取舍见 [ADR 0002](docs/adr/0002-editable-memory-with-fixed-ids.md)。
-1.2.0 包含工具参数与存储格式变更。升级前阅读下方的手工维护和迁移说明。
 仓库改动或本会话测试不会更新已安装的副本；更新安装后须另开会话验证启动提示词。
 
-## 运行时数据与迁移
+## 运行时数据
 
 | 数据 | 默认路径 |
 | --- | --- |
 | 项目记忆 | `.improve-toolkit/memories/` |
-| 操作与审计日志 | `.improve-toolkit/logs/` |
-| 临时执行文件 | `.improve-toolkit/workbench/` |
+| 项目操作与审计日志 | `.improve-toolkit/logs/` |
+| 项目临时执行文件 | `.improve-toolkit/workbench/` |
+| 全局记忆 | `~/.improve-toolkit/global/memories/` |
+| 全局状态与日志 | `~/.improve-toolkit/global/` 下，日志位于 `logs/` |
 
-插件默认维护 `.improve-toolkit/.gitignore`，忽略整个运行时目录（含其自身的
+全局记忆路径可用 `IMPROVE_GLOBAL_MEMORY_DIR` 覆盖。全局状态与日志独立于项目，
+保留在 `~/.improve-toolkit/global/` 下，不受项目路径覆盖变量影响。项目与全局记忆
+分别保存，需要调整范围时显式整理对应条目。
+
+独立的 `global/` 子目录避免与主目录项目的 `~/.improve-toolkit/memories/` 混用。
+主目录项目的记忆保留在项目范围。路径覆盖配置经符号链接解析后，
+若项目记忆与全局存储重合或嵌套，工具和启动加载会报错，避免跨范围读写。
+
+插件默认维护项目的 `.improve-toolkit/.gitignore`，忽略整个项目运行时目录（含其自身的
 `.gitignore` 文件），因此 `.improve-toolkit/` 不会出现在 `git status` 中，记忆、
 日志和 workbench 都是本机数据，默认不随 git 同步；规则会在每次 SessionStart
-重建。若希望记忆纳入版本控制，可在该项目设置 `IMPROVE_TRACK_MEMORIES=1`，或把
+重建。若希望项目记忆纳入版本控制，可在该项目设置 `IMPROVE_TRACK_MEMORIES=1`，或把
 `.improve-toolkit/config.json` 里的 `"track_memories"` 改为 `true`（仅对该仓库生效；
 首次运行会自动生成默认 `false` 的配置文件），此时只
 忽略日志、workbench、锁文件和原子写入临时文件，正文 `MEMORY.md`、`USER.md`、摘要
-文件 `SUMMARY.md` 均可跟踪。迁移备份不纳入版本控制。`.summary-state.json` 与
+文件 `SUMMARY.md` 均可跟踪。`.summary-state.json` 与
 `.summary.dirty` 是本机校验状态，两种模式下都不纳入版本控制。已提交过记忆文件的
 存量项目不会被自动停止跟踪，需手动执行 `git rm -r --cached .improve-toolkit`。
-正文被直接编辑后，SessionStart 会自动重建摘要，再加载。摘要有效时，不读取完整
+这些项目版本控制设置不会同步全局记忆。
+两个范围的正文被直接编辑后，SessionStart 都会自动重建对应摘要，再加载。摘要有效时，不读取完整
 正文，不取得记忆锁，也不改写文件。摘要缺失、被编辑、校验状态损坏或上次写入中断时，
 重建流程取得共用记忆锁，并再次校验。其他进程已完成重建时，直接使用新摘要。
 
@@ -192,7 +217,7 @@ ID 重复、设置标记损坏或版本不支持时，返回 `INVALID_FORMAT` �
 
 ### 手工维护
 
-`MEMORY.md` 和 `USER.md` 保存全部记忆。条目之间使用独占一行的 `§` 分隔。
+每个范围目录内的 `MEMORY.md` 和 `USER.md` 保存该范围的全部记忆。条目之间使用独占一行的 `§` 分隔。
 工具保存的条目包含一个 JSON 设置标记，保存固定 ID、更新时间和可选启动开关：
 
 ```markdown
@@ -207,72 +232,42 @@ ID 重复、设置标记损坏或版本不支持时，返回 `INVALID_FORMAT` �
 ```
 
 手工编辑正文时保留标记，ID 和启动开关就能保留。工具修改一个条目时，保留其他
-条目的原文。没有标记的纯正文条目会在启动摘要重建或工具读取时补上固定 ID，
-默认参与启动摘要。迁移后保留标记，修改正文或调整顺序不会改变 ID。
+条目的原文。每条记忆必须包含有效的设置标记和 ID；缺少标记时返回 `INVALID_FORMAT`，
+不会自动改写正文。修改正文或调整顺序不会改变 ID。
 
 新 ID 使用 `m:<Unix 秒级时间戳>:<12 位随机十六进制后缀>`，用户记忆使用 `u:`。
 时间表示 ID 的创建时间，随机后缀用于区分同一秒创建的条目。已有 ID 保留原样。
-历史条目补 ID 时使用迁移时间，不能据此推断历史正文的创建时间。
-`updated_at` 使用同样的秒级时间戳，表示工具最后保存该条目的时间。创建和迁移时
-初始化，替换时更新；读取、摘要重建和重复添加不更新。旧标记可以省略此字段。
+`updated_at` 使用同样的秒级时间戳，表示工具最后保存该条目的时间。创建时
+初始化，替换时更新；读取、摘要重建和重复添加不更新。此字段可省略。
 手工修改正文时，需要同时维护 `updated_at`；程序不能从文件修改时间确定某个条目的更新时间。
 
 `startup` 默认是 `true`。`false` 表示不进入启动摘要，但仍可检索。替换时省略该
-参数会保留原设置。启动摘要先列用户记忆，再列项目记忆，各自按文件顺序排列；
-达到字符上限时省略后续条目。手工调整顺序可以改变展示先后。条目摘要由正文首个
+参数会保留原设置。project 与 global 启动摘要各自先列 `USER.md`，再列
+`MEMORY.md`，各文件内按条目顺序排列；达到各自字符上限时省略后续条目，两个范围
+不占用对方的预算。手工调整顺序可以改变展示先后。条目摘要由正文首个
 非空行提取，最多 120 字符。检索仍按正文关键词匹配程度排序。
 
-`SUMMARY.md` 是自动生成的文件，手工修改会被重建覆盖。`METADATA.jsonl` 不再是
-日常存储文件。工具不再接收 `summary`、`tags`、`priority`、`source`、`repair_id`、
-`tags_any` 或 `min_priority`；`startup` 从字符串改为布尔值。旧参数会明确报错。
-
-### 旧元数据升级
-
-摘要重建或首次工具调用会在记忆锁内迁移旧条目，即使没有 `METADATA.jsonl`。
-迁移先把两个 Markdown 文件和旧元数据的原始文本保存到 `.migration-backup.json`，已有备份不会
-被覆盖。迁移保留能匹配的 ID，为缺少 ID 的条目补上固定 ID。缺少启动设置时默认
-使用 `true`；旧 `never` 转为 `startup:false`，`always` 和 `auto` 转为 `true`。
-迁移忽略旧 `summary`，摘要统一由正文生成。正文未包含的旧来源追加到正文。
-旧摘要、标签和优先级退出日常存储，其旧值保留在备份中。
-
-全部记录迁移成功后删除 `METADATA.jsonl`。坏行、歧义记录和无法匹配的记录会在
-stderr 报告，原元数据文件会保留供人工处理。迁移中断后可继续，不重复追加正文，
-也不覆盖首次备份。迁移备份是原始文本的 JSON 对象，需要恢复时可从中取回对应文件。
-
-旧 ID 格式错误、启动设置无效或记录匹配有歧义时，读取和写入返回 `MIGRATION_ERROR`，
-启动摘要不可用。先修复旧元数据，再重试；不会用默认启动设置代替未解决的设置。
+`SUMMARY.md` 是自动生成的文件，手工修改会被重建覆盖。
 
 `.summary-state.json` 保存摘要校验值、来源版本和文件大小与修改时间；缺失或损坏
 后自动重建。`.summary.dirty` 标记未完成的更新。两者不保存记忆正文。
 `logs/memory_changes.jsonl` 每行保存一次修改尝试；删除日志不会影响记忆读取。
 文件无法读取或不是有效 UTF-8 时，操作失败，不会把读取错误当作空记忆。
 
-新格式和工具参数是不兼容变更。三个宿主应使用同一代插件，避免旧版本把设置标记
-当作正文或删除 ID。升级后应另开会话，让模型取得新的工具参数和技能说明。
-
-升级后首次调用 `memory` 或 `memory_recall` 会将 `.claude/memories/` 和
-`.codex/improve-toolkit/memories/` 中的旧条目去重合并到共享目录。共享文件一旦存在
-即为唯一数据源；已验证同步的旧条目会被清理，无法读取或无法确认的内容会留在原处供
-人工处理，避免恢复已主动删除的记忆。旧日志和 workbench 不迁移。
-
-可用以下变量覆盖路径：
+可用以下变量覆盖路径与预算：
 
 - `IMPROVE_HOST=codex|claude|pi`
 - `IMPROVE_PROJECT_DIR=/path/to/project`
-- `IMPROVE_DATA_DIR=/path/to/data`
-- `IMPROVE_MEMORY_DIR=/path/to/shared/memories`
-- `IMPROVE_TRACK_MEMORIES=1`：记忆纳入版本控制（默认忽略整个 `.improve-toolkit`）；
+- `IMPROVE_DATA_DIR=/path/to/data`：项目运行时根目录
+- `IMPROVE_MEMORY_DIR=/path/to/shared/memories`：项目记忆目录
+- `IMPROVE_GLOBAL_MEMORY_DIR=/path/to/global/memories`：全局记忆目录，默认 `~/.improve-toolkit/global/memories`
+- `IMPROVE_TRACK_MEMORIES=1`：项目记忆纳入版本控制（默认忽略整个项目 `.improve-toolkit`）；
   也可把 `.improve-toolkit/config.json` 里的 `"track_memories"` 改为 `true` 仅对该仓库
   生效（首次运行自动生成，默认 `false`），显式设置该环境变量时优先级更高
-- `IMPROVE_MEMORY_CHAR_LIMIT`：项目记忆正文总上限，默认 24000
-- `IMPROVE_USER_CHAR_LIMIT`：用户记忆正文总上限，默认 8000
-- `IMPROVE_STARTUP_SUMMARY_LIMIT`：启动摘要字符上限，默认 800
-- `IMPROVE_RECALL_CHAR_LIMIT`：单次召回完整成功 JSON 的默认字符上限，默认 2400；
-  正整数会限制在 512—12000 内（例如旧配置 384 实际使用 512）。非正整数或无效文本
-  返回指明该变量的配置错误。调用者显式传入的 max_chars 不做范围归一化，越界即报错。
+- `IMPROVE_STARTUP_SUMMARY_LIMIT`：每个范围的启动摘要字符上限，默认各 800，分别计数
 
-旧客户端仍可用唯一的 `old_text` 定位，新流程应使用 `entry_id`。版本由正文、ID、
-启动开关和条目顺序计算；`expected_revision` 用于防止覆盖读取后的变化。
+列表通过 `offset` 和 `next_offset` 翻页。替换或删除条目时使用 `entry_id`。版本由正文、ID、
+启动开关、更新时间和条目顺序计算；`expected_revision` 用于防止覆盖读取后的变化。
 
 ## Python 缓存
 
@@ -309,7 +304,7 @@ Python 身份与依赖锁未变化时，升级直接复用现有环境。用户�
 ## 开发与验证
 
 ```bash
-# 标准库单元测试：钩子、路径、迁移和缓存解析
+# 标准库单元测试：钩子、路径、记忆读写和缓存解析
 python scripts/run_tests.py
 
 # memory 工具集成测试；必要时创建 servers/.venv
