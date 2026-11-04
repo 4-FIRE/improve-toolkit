@@ -3,6 +3,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -252,6 +253,44 @@ def test_explicit_non_venv_is_never_deleted():
         assert sentinel.read_text(encoding="utf-8") == "keep"
 
 
+def test_relative_overrides_create_usable_venv():
+    """Relative cache/venv overrides must survive venv creation and ensurepip."""
+    with tempfile.TemporaryDirectory(prefix="venv_relative_") as temp_dir:
+        root = Path(temp_dir)
+        requirements = _requirements(root)
+        blocked = root / "blocked"
+        blocked.write_text("Blocks the version-local fallback", encoding="utf-8")
+        fallback = blocked / "servers" / ".venv"
+        original_cwd = os.getcwd()
+        real_check_call = subprocess.check_call
+
+        def skip_dependency_install(args, **kwargs):
+            # Keep the network out of the test; creation and ensurepip stay real.
+            if "-m" in args and "pip" in args:
+                return 0
+            return real_check_call(args, **kwargs)
+
+        try:
+            os.chdir(root)
+            for name, value in (
+                ("IMPROVE_VENV_DIR", ".venv"),
+                ("IMPROVE_CACHE_DIR", "cache"),
+            ):
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("IMPROVE_VENV_DIR", None)
+                    os.environ.pop("IMPROVE_CACHE_DIR", None)
+                    os.environ[name] = value
+                    with patch(
+                        "venv_cache.subprocess.check_call",
+                        side_effect=skip_dependency_install,
+                    ), patch("venv_cache._probe_venv", return_value=True):
+                        python_path = ensure_runtime_venv(requirements, fallback)
+                assert python_path.is_absolute(), (name, python_path)
+                assert python_path.is_file(), (name, python_path)
+        finally:
+            os.chdir(original_cwd)
+
+
 def test_lock_file_matches_pyproject_pins():
     repository_root = Path(__file__).resolve().parents[2]
     lock_text = (repository_root / "servers/requirements.lock").read_text(
@@ -275,6 +314,7 @@ ALL_TESTS = [
     test_explicit_venv_override,
     test_cross_platform_venv_python_layout,
     test_explicit_non_venv_is_never_deleted,
+    test_relative_overrides_create_usable_venv,
     test_lock_file_matches_pyproject_pins,
 ]
 

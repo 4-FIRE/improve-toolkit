@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import tempfile
 import subprocess
 import venv
@@ -157,7 +158,13 @@ async def run_test(host: str) -> None:
 
 async def test_foreign_virtualenv() -> None:
     with tempfile.TemporaryDirectory(prefix="improve-foreign-venv-") as temp_dir:
-        root = Path(temp_dir)
+        root = Path(temp_dir).resolve()
+        plugin = root / "plugin with spaces"
+        for directory in ("scripts", "servers"):
+            shutil.copytree(
+                REPO_ROOT / directory, plugin / directory,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".venv", "tests", "test_*.py"),
+            )
         foreign = root / "foreign"
         venv.EnvBuilder(with_pip=False).create(foreign)
         python = foreign / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -173,10 +180,14 @@ async def test_foreign_virtualenv() -> None:
             "PYTHONNOUSERSITE": "1",
             "IMPROVE_HOST": "pi",
             "IMPROVE_PROJECT_DIR": str(root),
+            "IMPROVE_CACHE_DIR": "cache",
+            "IMPROVE_VENV_DIR": str(VENV_PYTHON.parent.parent),
         }
+        for name in ("PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE"):
+            env.pop(name, None)
         # Direct Python launch matches the pi adapter, without a shell launcher.
         server = StdioServerParameters(
-            command=str(python), args=[str(REPO_ROOT / "servers/server.py")],
+            command=str(python), args=[str(plugin / "servers/server.py")],
             cwd=str(root), env=env,
         )
         async with stdio_client(server) as (read_stream, write_stream):
@@ -184,6 +195,9 @@ async def test_foreign_virtualenv() -> None:
                 await session.initialize()
                 tools = await session.list_tools()
                 assert {tool.name for tool in tools.tools} == {"memory", "memory_recall"}
+        assert not list(plugin.rglob("__pycache__"))
+        assert not list(plugin.rglob("*.pyc"))
+        assert list((root / "cache/pycache").rglob("store.*.pyc"))
         # Bootstrapping must not install dependencies into the foreign venv.
         result = subprocess.run(
             [str(python), "-c", "import importlib.util; assert importlib.util.find_spec('mcp') is None"],

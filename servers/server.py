@@ -6,6 +6,7 @@ Exposes persistent memory curation and bounded recall via stdio transport.
 """
 
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,8 @@ PLUGIN_DIR = Path(__file__).parent
 SCRIPTS_DIR = PLUGIN_DIR.parent / "scripts"
 sys.path.insert(0, str(PLUGIN_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR))
+
+runpy.run_path(str(SCRIPTS_DIR / "python_cache.py"))
 
 IS_WINDOWS = sys.platform == "win32"
 REQUIREMENTS_LOCK = PLUGIN_DIR / "requirements.lock"

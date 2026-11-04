@@ -2,9 +2,12 @@
 """Load the bounded memory brief at SessionStart."""
 
 import json
+import runpy
 import sys
 import traceback
 from pathlib import Path
+
+runpy.run_path(str(Path(__file__).with_name("python_cache.py")))
 
 from memory_catalog import MemoryCatalog
 from runtime_paths import (

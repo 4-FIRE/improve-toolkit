@@ -4,7 +4,11 @@ Inject shared memory, judgment and writing guidance at session start.
 """
 
 import json
+import runpy
 import sys
+from pathlib import Path
+
+runpy.run_path(str(Path(__file__).with_name("python_cache.py")))
 
 from runtime_paths import prepare_data_home
 
@@ -16,10 +20,9 @@ MEMORY_GUIDANCE = """Improve Toolkit: project-scoped memory shared by Codex, Cla
 """
 
 
-JUDGMENT_GUIDANCE = """## Think clearly and independently
+JUDGMENT_GUIDANCE = """## Use independent judgment
 
-- Stay clear-headed. Think for yourself and base your judgment on facts, not pressure to agree.
-- Understand the user's goal. Question errors, but do not replace that goal with your assumptions.
+- Always think for yourself, stay objective, and form your own opinions.
 """
 
 

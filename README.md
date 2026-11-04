@@ -274,7 +274,7 @@ stderr 报告，原元数据文件会保留供人工处理。迁移中断后可�
 旧客户端仍可用唯一的 `old_text` 定位，新流程应使用 `entry_id`。版本由正文、ID、
 启动开关和条目顺序计算；`expected_revision` 用于防止覆盖读取后的变化。
 
-## MCP 虚拟环境缓存
+## Python 缓存
 
 生产启动按 Python 身份、平台和 `servers/requirements.lock` 内容生成指纹，并在
 用户缓存目录复用虚拟环境。即使从其他扩展或项目的虚拟环境启动，也会验证并切换到
@@ -286,7 +286,17 @@ Improve Toolkit 选定的运行环境，不会因已处于虚拟环境而跳过�
 | macOS | `~/Library/Caches/improve-toolkit` |
 | Linux | `$XDG_CACHE_HOME/improve-toolkit`，未设置时为 `~/.cache/improve-toolkit` |
 
-创建过程受文件锁保护，依赖验证后写入 `.improve-ready.json`。缓存键不包含插件版本：
+Python hook 与 MCP 服务沿用上述缓存根目录，将导入模块的 `.pyc` 字节码缓存写入
+`pycache/` 子目录，不再在插件目录中新建 `__pycache__/`。实现使用 Python 标准的
+`sys.pycache_prefix`，也遵守显式设置的 `PYTHONPYCACHEPREFIX`、`-X pycache_prefix`
+和禁用字节码写入的 `-B` / `PYTHONDONTWRITEBYTECODE`。MCP 将相对缓存前缀按启动
+目录转成绝对路径，再将设置传给虚拟环境检查、准备及重启进程，避免安装时切换目录
+导致缓存位置改变。创建虚拟环境时先跳过 pip，再显式运行标准库 `ensurepip`，
+避免 Python 3.10/3.11 的 `venv` 在隔离模式下运行 `ensurepip` 而忽略这些设置。
+`IMPROVE_CACHE_DIR` 同样适用；
+已有字节码缓存不会自动清理。
+
+虚拟环境创建过程受文件锁保护，依赖验证后写入 `.improve-ready.json`。缓存键不包含插件版本：
 Python 身份与依赖锁未变化时，升级直接复用现有环境。用户缓存不可用时，marketplace
 安装会回退到各版本目录共同父级的 `.improve-cache/venvs/`；只有这两个共享位置都不可用
 时才使用版本内的 `servers/.venv`。可通过 `IMPROVE_CACHE_DIR`、`IMPROVE_VENV_DIR` 或

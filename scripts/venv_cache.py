@@ -286,6 +286,10 @@ def _create_or_repair_venv(
     requirements_path: Path,
 ) -> Path:
     python_path = venv_python_path(resolution.path)
+    if python_path is not None:
+        # Cache overrides may be relative; later calls use this path from
+        # other working directories, so anchor it to the start directory.
+        python_path = python_path.absolute()
     if (
         python_path is not None
         and _ready_matches(resolution)
@@ -308,12 +312,26 @@ def _create_or_repair_venv(
 
         print(f"创建虚拟环境: {resolution.path}", file=sys.stderr)
         subprocess.check_call(
-            [sys.executable, "-m", "venv", str(resolution.path)],
+            [sys.executable, "-m", "venv", "--without-pip", str(resolution.path)],
             stdout=sys.stderr,
         )
         python_path = venv_python_path(resolution.path)
         if python_path is None:
             raise RuntimeError(f"Virtualenv Python not found under {resolution.path}")
+        python_path = python_path.absolute()
+        # Python 3.10 and 3.11 run venv's ensurepip in isolated mode, which
+        # ignores cache variables. Bootstrap pip explicitly so bytecode keeps
+        # the same prefix.
+        bootstrap_env = os.environ.copy()
+        bootstrap_env.pop("PYTHONHOME", None)
+        bootstrap_env.pop("PYTHONPATH", None)
+        bootstrap_env["VIRTUAL_ENV"] = str(resolution.path.absolute())
+        subprocess.check_call(
+            [str(python_path), "-m", "ensurepip", "--upgrade", "--default-pip"],
+            cwd=resolution.path.absolute(),
+            env=bootstrap_env,
+            stdout=sys.stderr,
+        )
 
     subprocess.check_call(
         [
