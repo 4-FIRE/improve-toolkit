@@ -169,16 +169,14 @@ def memory_entry_payload(
         "target": entry.target,
         "summary": entry.summary[:ENTRY_SUMMARY_CHAR_LIMIT],
         "content_chars": len(entry.content),
+        "startup": entry.startup,
     }
+    if entry.updated_at is not None:
+        payload["updated_at"] = entry.updated_at
     if summary_only:
         payload["detail"] = "summary"
         return payload
-    payload.update({
-        "content": entry.content,
-        "startup": entry.startup,
-    })
-    if entry.updated_at is not None:
-        payload["updated_at"] = entry.updated_at
+    payload["content"] = entry.content
     return payload
 
 

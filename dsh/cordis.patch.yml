@@ -1,0 +1,6 @@
+# The Improve Toolkit bundle keeps its Python storage and startup guidance.
+# This row adds the DSH-facing plugin: native memory tools, shared skills and
+# the session-start context that other hosts receive through hooks.
+- insert:
+    - id: improve-toolkit
+      name: improve-toolkit

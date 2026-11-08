@@ -77,7 +77,7 @@ def test_codex_runtime_data_home_created():
 def test_hosts_emit_session_start_context():
     workdir = Path(tempfile.mkdtemp(prefix="sc_hosts_test_"))
     try:
-        for host in ("claude", "codex"):
+        for host in ("claude", "codex", "dsh"):
             output = run_hook(workdir, host=host)["hookSpecificOutput"]
             assert output["hookEventName"] == "SessionStart"
             assert "additionalContext" in output
@@ -116,7 +116,7 @@ def test_global_path_loop_does_not_break_session_context():
             "HOME": str(root / "home"), "USERPROFILE": str(root / "home"),
             "IMPROVE_GLOBAL_MEMORY_DIR": str(loop),
         }):
-            for host in ("claude", "codex"):
+            for host in ("claude", "codex", "dsh"):
                 result = run_hook(root, host)["hookSpecificOutput"]
                 assert result["hookEventName"] == "SessionStart"
                 assert isinstance(result["additionalContext"], str)

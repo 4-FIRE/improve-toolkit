@@ -90,10 +90,10 @@ def resolve_project_dir(arguments: dict) -> Path:
     """Resolve and validate the workspace root used by a stateful tool call."""
     raw_project_dir = arguments.get("project_dir")
     if not raw_project_dir:
-        if get_host() == "codex":
+        if get_host() in {"codex", "dsh"}:
             raise ValueError(
-                "project_dir is required when Improve Toolkit runs under Codex. "
-                "Pass the absolute current workspace root."
+                "project_dir is required when Improve Toolkit runs under "
+                "Codex or DSH. Pass the absolute current workspace root."
             )
         return get_project_dir().resolve()
 

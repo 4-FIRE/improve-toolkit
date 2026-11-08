@@ -63,6 +63,21 @@ def test_codex_defaults():
             assert get_memories_dir() == project / ".improve-toolkit" / "memories"
 
 
+def test_dsh_defaults():
+    with tempfile.TemporaryDirectory(prefix="rp_dsh_") as workdir:
+        env = {
+            "IMPROVE_HOST": "dsh",
+            "IMPROVE_PROJECT_DIR": workdir,
+            "CLAUDE_PROJECT_DIR": "/other-project",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            project = Path(workdir)
+            assert get_host() == "dsh"
+            assert get_project_dir() == project
+            assert get_data_home() == project / ".improve-toolkit"
+            assert get_memories_dir() == project / ".improve-toolkit" / "memories"
+
+
 def test_pi_overrides_inherited_host_environment():
     with tempfile.TemporaryDirectory(prefix="rp_pi_") as workdir:
         env = {
@@ -546,6 +561,7 @@ ALL_TESTS = [
     test_prepare_global_memory_stays_local_and_preserves_contents,
     test_claude_defaults,
     test_codex_defaults,
+    test_dsh_defaults,
     test_pi_overrides_inherited_host_environment,
     test_codex_plugin_root_detection,
     test_path_overrides,

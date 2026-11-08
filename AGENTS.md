@@ -2,8 +2,8 @@
 
 ## Project Structure & Module Organization
 
-Improve Toolkit is one plugin shared by Codex, Claude Code, and pi. Host metadata
-lives in `.codex-plugin/`, `.claude-plugin/`, `.mcp.json`,
+Improve Toolkit is one plugin shared by Codex, Claude Code, pi, and DSH. Host
+metadata lives in `.codex-plugin/`, `.claude-plugin/`, `.mcp.json`,
 `codex-marketplace/`, and `package.json`. Keep shared behavior host-neutral:
 
 - `skills/` contains the bundled `SKILL.md` workflows.
@@ -11,6 +11,12 @@ lives in `.codex-plugin/`, `.claude-plugin/`, `.mcp.json`,
 - `extensions/improve.ts` connects pi events and tools to the same Python hooks
   and MCP service. `package.json` declares pi resources; `npm test` exercises
   the adapter against real Python processes in temporary projects.
+- `dsh/` is the DSH bundle declared by `package.json` `dsh.bundle.patch`.
+  `dsh/index.js` registers the same `memory` tools and skills as native DSH
+  tools and runtime skills, and injects the shared SessionStart context from
+  `agent/created`. It also provides the `improveMemory` Typert Remote service
+  used by `dsh/client.js`, the Web UI page registered in `sidebar.panellist`
+  and `main`. `dsh/locale/` and `dsh/icon.svg` supply display metadata.
 - `scripts/` contains standard-library-only hook, path, locking, and
   virtual-environment utilities. Unit tests live in `scripts/tests/`.
 - `servers/` contains the stdio MCP server, the `memory` tool, integration
@@ -27,7 +33,7 @@ shared across projects and hosts; project memory is not automatically moved ther
 By default the plugin writes a nested `.gitignore` that ignores the entire
 project runtime directory — including its own `.gitignore` file — so
 `.improve-toolkit/` is invisible to git and project memory is local-only, not
-synced. The ignore file is recreated at every SessionStart. Projects can opt
+synced. The ignore file is recreated at every session start. Projects can opt
 back into version-controlled project memory with `IMPROVE_TRACK_MEMORIES=1`;
 this does not sync global memory.
 
@@ -45,8 +51,9 @@ npm test
 Choose checks for the changed surface: the first command covers shared scripts
 and hooks; `test_tools.py` covers MCP memory behavior and creates `servers/.venv`
 when needed; the protocol test covers launcher, tool discovery and stdio calls;
-the final command checks Codex plugin metadata. Skill prose changes need resource
-and reference checks, plus a representative trial when behavior changes matter.
+the final command checks Codex plugin metadata and both Node adapters (pi and
+DSH). Skill prose changes need resource and reference checks, plus a
+representative trial when behavior changes matter.
 
 Run one unit file directly while iterating, for example
 `python scripts/tests/test_runtime_paths.py`.
@@ -80,7 +87,7 @@ repeat or broaden them only for new changes, failures or unresolved concerns.
 
 History follows concise Conventional Commit prefixes such as `feat:`, `fix:`,
 `refactor:`, `chore:`, and `style:`. Keep commits focused and imperative. Pull
-requests should explain behavior changes for both hosts, list commands run,
+requests should explain behavior changes for every host, list commands run,
 link relevant issues, and call out storage or compatibility risks.
 Screenshots are only useful for visible host UI changes.
 

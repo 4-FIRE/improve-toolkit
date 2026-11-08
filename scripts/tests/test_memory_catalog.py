@@ -236,6 +236,7 @@ def test_keyword_miss_can_be_recovered_via_index_and_id() -> None:
 
         index = catalog.recall(mode="browse", target="user")
         assert index.entries[0]["summary"] == content
+        assert index.entries[0]["startup"] is True
         assert "content" not in index.entries[0]
         found = catalog.recall(mode="get", entry_id=index.entries[0]["entry_id"])
         assert found.entries[0]["content"] == content

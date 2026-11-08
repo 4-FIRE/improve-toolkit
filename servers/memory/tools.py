@@ -293,9 +293,8 @@ MEMORY_SCHEMA = {
             "project_dir": {
                 "type": "string",
                 "description": (
-                    "Absolute current workspace root. Required when the host is Codex "
-                    "to locate the workspace; Claude Code supplies its project "
-                    "directory through the environment."
+                    "Absolute current workspace root. Required when the host is Codex or DSH; "
+                    "Claude Code and pi supply the workspace root automatically."
                 )
             },
         },
@@ -371,8 +370,8 @@ MEMORY_RECALL_SCHEMA = {
             "project_dir": {
                 "type": "string",
                 "description": (
-                    "Absolute current workspace root. Required under Codex; Claude Code "
-                    "supplies its project directory through the environment."
+                    "Absolute current workspace root. Required under Codex or DSH; "
+                    "Claude Code and pi supply the workspace root automatically."
                 ),
             },
         },

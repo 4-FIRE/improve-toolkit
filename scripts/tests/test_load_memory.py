@@ -166,7 +166,9 @@ def test_hosts_load_same_shared_summary() -> None:
         seed_summary(workdir)
         claude = run_load_memory(workdir, host="claude")["hookSpecificOutput"]["additionalContext"]
         codex = run_load_memory(workdir, host="codex")["hookSpecificOutput"]["additionalContext"]
+        dsh = run_load_memory(workdir, host="dsh")["hookSpecificOutput"]["additionalContext"]
         assert codex == claude
+        assert dsh == claude
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 

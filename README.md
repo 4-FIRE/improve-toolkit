@@ -1,7 +1,7 @@
 # improve-toolkit
 
-让 Codex、Claude Code 与 pi 共享长期记忆与工作方式的插件。它通过本地
-stdio MCP 服务持久化项目知识与跨项目事实，在 `SessionStart` 时只注入有界摘要，并用
+让 Codex、Claude Code、pi 与 DSH 共享长期记忆与工作方式的插件。它通过本地
+stdio MCP 服务持久化项目知识与跨项目事实，在会话启动时只注入有界摘要，并用
 内置技能约束何时、如何整理可复用经验。
 
 ## 核心能力
@@ -24,8 +24,11 @@ stdio MCP 服务持久化项目知识与跨项目事实，在 `SessionStart` 时
   [技能沉淀分支](skills/improve/SKILL-CANDIDATES.md)，整理为新技能或补充已有技能。
   主动创建或实质修改技能前先取得确认；已有明确授权时，直接完成范围内的工作。
   技能写法依据 OpenAI 的文章；本插件不提供技能管理 MCP 工具。
-- **三个宿主共用**：技能、启动提示词、运行时状态和 MCP 实现共用。
-  Codex 与 Claude Code 使用钩子与 MCP 配置，pi 使用原生扩展连接相同服务。
+- **四个宿主共用**：技能、启动提示词、运行时状态和 MCP 实现共用。
+  Codex 与 Claude Code 使用钩子与 MCP 配置，pi 与 DSH 使用原生扩展连接相同服务。
+  DSH 扩展把 `memory` 和 `memory_recall` 注册为原生工具，自动使用当前会话目录，
+  并在每次新建、恢复、清空或压缩会话时注入启动上下文。DSH Web UI 的侧边栏提供
+  “记忆”页面，可查看和管理项目与全局两个范围。
 
 ## 技能与提示词
 
@@ -41,8 +44,8 @@ stdio MCP 服务持久化项目知识与跨项目事实，在 `SessionStart` 时
 ## 环境要求
 
 - Python 3.10+
-- Codex CLI、Claude Code CLI 或 pi（pi 适配已在 0.86.1 验证）
-- pi 本地安装还需要 Node.js 与 npm；适配测试使用 Node.js 22.18+ 或 24+
+- Codex CLI、Claude Code CLI、pi 或 DSH（pi 适配已在 0.86.1 验证；DSH 适配已在 0.2.2-rc.1 验证）
+- pi 或 DSH 本地安装还需要 Node.js 与 npm；适配测试使用 Node.js 22.18+ 或 24+
 - 首次启动 MCP 服务时可联网安装锁定版本的 `mcp`
 
 ## 安装
@@ -113,6 +116,45 @@ pi 扩展以参数数组直接启动 Python，兼容包含空格的路径；Wind
 与 [package 说明](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/packages.md)，
 并用本机 0.86.1 的 API 验证。
 
+### DSH
+
+DSH 把这个仓库作为 profile bundle 加载。先在仓库安装 Node 依赖：
+
+```bash
+cd /absolute/path/to/improve-toolkit
+npm ci
+```
+
+然后在 DSH 的 **Plugins** 页面选择 **Add plugin**，填入仓库的绝对路径；
+或让代理使用 `plugin_manager` 的 `install_bundle` 安装同一路径。安装会新增
+`improve-toolkit` bundle 和同名插件行。修改仓库中的 `dsh/index.js` 后，重新启用
+bundle 或重启 DSH 以加载新代码。
+
+新会话会注册 `memory`、`memory_recall` 和内置技能，并注入与其他宿主相同的启动
+上下文。DSH 扩展自动使用会话的当前工作目录，因此通常不需要传 `project_dir`；
+仍可显式传入绝对路径来读写另一个项目的 project 记忆。`scope=global` 读写同一
+操作系统用户的本机全局记忆。已打开的会话不会补发启动上下文，请新建会话或重新
+加载插件。
+
+DSH 适配不读取 Claude 或 Codex 的插件注册表，仅对接本插件需要的启动上下文、
+技能与记忆工具。连接或 Python 启动失败会写入 DSH 日志，并在启动上下文中提示
+记忆工具不可用；修复后新建会话即可。首次创建 Python 环境最多等待 120 秒。
+
+### DSH 记忆页面
+
+启用 bundle 后，DSH Web UI 的侧边栏会多一个“记忆”图标。页面分为“项目记忆”和
+“全局记忆”两个标签：
+
+- 项目记忆选择 DSH 工作区或任意目录后查看；全局记忆由本机同一系统用户的所有项目共用。
+- 列表显示条目摘要、分类和启动开关；打开条目可查看正文、条目引用和版本。
+- 支持新增、修改、删除，以及 `startup` 开关；写入仍经过 MCP 服务的锁定、版本检查和
+  内容检查，和代理使用 `memory` 工具写入时规则一致。
+- 页面通过 Host 端的 Typert Remote 服务调用同一个 MCP 服务；项目目录只决定项目记忆，
+  全局记忆不随项目目录变化。
+
+页面注册在 `main` 面板和 `sidebar.panellist`；修改 `dsh/client.js` 后刷新浏览器或重启
+DSH 以加载新代码。页面的视觉样式使用 DSH 主题变量，支持浅色和深色主题。
+
 ## 工作原理
 
 ```text
@@ -131,12 +173,22 @@ package.json（pi）
        ├─ session_start / session_compact → 共享 Python 启动脚本
        ├─ before_agent_start → 独立提示词片段中的通用指导与有界摘要
        └─ memory / memory_recall → 同一个 server.py（stdio MCP）
+
+package.json + dsh/（DSH）
+  ├─ cordis.patch.yml         → 插入 DSH 插件行
+  ├─ index.js
+  │    ├─ agent/created       → 共享 Python 启动脚本（新建、恢复、清空、压缩）
+  │    ├─ skills/             → 注册为运行时技能
+  │    ├─ memory / memory_recall → 同一个 server.py（stdio MCP）
+  │    └─ improveMemory       → Typert Remote，供 Web 记忆页面调用
+  ├─ client.js                → “记忆”侧边栏页面（项目 / 全局）
+  └─ locale/ + icon.svg       → Plugins 页面显示信息
 ```
 
 Codex 调用 `memory` 和 `memory_recall` 时必须传入绝对 `project_dir`；Claude Code
-默认从 `CLAUDE_PROJECT_DIR` 解析项目。pi 自动传入当前会话的工作目录；工具调用可显式传入
-绝对 `project_dir`。三个宿主共用同一项目的 project 目录，以及同一操作系统用户的
-本机 global 目录。pi 子进程中的 `IMPROVE_PROJECT_DIR` 固定为会话目录，避免继承
+默认从 `CLAUDE_PROJECT_DIR` 解析项目。pi 和 DSH 自动传入当前会话的工作目录；工具调用可显式传入
+绝对 `project_dir`。四个宿主共用同一项目的 project 目录，以及同一操作系统用户的
+本机 global 目录。pi 和 DSH 子进程中的 `IMPROVE_PROJECT_DIR` 固定为会话目录，避免继承
 启动终端中其他宿主的项目路径；显式配置的 `IMPROVE_DATA_DIR` 和 `IMPROVE_MEMORY_DIR`
 仍只控制项目路径，global 使用独立路径。
 
@@ -196,7 +248,7 @@ ID 重复、设置标记损坏或版本不支持时，返回 `INVALID_FORMAT` �
 
 插件默认维护项目的 `.improve-toolkit/.gitignore`，忽略整个项目运行时目录（含其自身的
 `.gitignore` 文件），因此 `.improve-toolkit/` 不会出现在 `git status` 中，记忆、
-日志和 workbench 都是本机数据，默认不随 git 同步；规则会在每次 SessionStart
+日志和 workbench 都是本机数据，默认不随 git 同步；规则会在每次会话启动时
 重建。若希望项目记忆纳入版本控制，可在该项目设置 `IMPROVE_TRACK_MEMORIES=1`，或把
 `.improve-toolkit/config.json` 里的 `"track_memories"` 改为 `true`（仅对该仓库生效；
 首次运行会自动生成默认 `false` 的配置文件），此时只
@@ -205,7 +257,7 @@ ID 重复、设置标记损坏或版本不支持时，返回 `INVALID_FORMAT` �
 `.summary.dirty` 是本机校验状态，两种模式下都不纳入版本控制。已提交过记忆文件的
 存量项目不会被自动停止跟踪，需手动执行 `git rm -r --cached .improve-toolkit`。
 这些项目版本控制设置不会同步全局记忆。
-两个范围的正文被直接编辑后，SessionStart 都会自动重建对应摘要，再加载。摘要有效时，不读取完整
+两个范围的正文被直接编辑后，会话启动时都会自动重建对应摘要，再加载。摘要有效时，不读取完整
 正文，不取得记忆锁，也不改写文件。摘要缺失、被编辑、校验状态损坏或上次写入中断时，
 重建流程取得共用记忆锁，并再次校验。其他进程已完成重建时，直接使用新摘要。
 
@@ -222,7 +274,7 @@ ID 重复、设置标记损坏或版本不支持时，返回 `INVALID_FORMAT` �
 
 ```markdown
 <!-- improve-entry:v1 {"id":"m:1791028800:7c29a8d40b16","updated_at":1791028800} -->
-发布时同步修改三个宿主的版本号。
+发布时同步修改各宿主的版本号。
 具体条件和资料链接写在后面。
 
 §
@@ -256,7 +308,7 @@ ID 重复、设置标记损坏或版本不支持时，返回 `INVALID_FORMAT` �
 
 可用以下变量覆盖路径与预算：
 
-- `IMPROVE_HOST=codex|claude|pi`
+- `IMPROVE_HOST=codex|claude|pi|dsh`
 - `IMPROVE_PROJECT_DIR=/path/to/project`
 - `IMPROVE_DATA_DIR=/path/to/data`：项目运行时根目录
 - `IMPROVE_MEMORY_DIR=/path/to/shared/memories`：项目记忆目录
@@ -313,13 +365,14 @@ python servers/test_tools.py
 # stdio MCP 初始化、工具发现、写入与召回烟雾测试
 servers/.venv/bin/python servers/test_mcp_protocol.py
 
-# pi 扩展：真实 Python 钩子、MCP 写入与召回、项目隔离及生命周期
+# pi 与 DSH 扩展：真实 Python 钩子、MCP 写入与召回、项目隔离及生命周期
 npm ci
 npm test
 ```
 
 `npm test` 包含真实 Python 进程的适配测试；若 npm 全局目录安装了 pi，
 还会用其 SDK 验证 package、技能发现与工具调用。未安装时该项明确标记为跳过。
+DSH 测试使用一个模拟的 DSH 上下文，验证原生工具、技能注册、启动上下文和两个记忆范围。
 所有记忆读写测试使用临时项目，不调用模型 API。
 
 仓库结构、编码约定、提交规范和发布版本同步要求见
