@@ -468,6 +468,9 @@ export function apply(ctx) {
         disposers.push(skills.register({
           name: skill.name,
           description: skill.description,
+          // DSH validates the origin bucket on every skill definition it loads.
+          // Runtime registrations use the `runtime` bucket reserved for this path.
+          source: 'runtime',
           content: skill.content,
           path: skill.path,
           ...(skill.whenToUse ? { whenToUse: skill.whenToUse } : {}),

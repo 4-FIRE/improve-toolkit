@@ -87,6 +87,8 @@ test("DSH exposes project and global memory, shared skills and startup context",
       "answer-me", "clarify-request", "grill-with-docs", "improve", "roundtable", "unseen-question",
     ]);
     assert.equal(dsh.skills.get("improve").invocation.modelInvocable, true);
+    for (const skill of dsh.skills.values()) assert.equal(typeof skill.source, "string");
+    assert.equal(dsh.skills.get("improve").source, "runtime");
     assert.equal(dsh.skills.get("answer-me").invocation.modelInvocable, false);
     assert.equal(dsh.skills.get("answer-me").invocation.userInvocable, true);
     assert.ok(!dsh.skills.get("improve").content.includes("description:"));
