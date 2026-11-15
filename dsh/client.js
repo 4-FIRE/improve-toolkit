@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useEffect, useRef, useState } = React;
+    const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
 
     const STORAGE_KEY = 'improve-toolkit:memory-project';
     const messages = {
@@ -241,12 +241,34 @@ window.__ModuleLoader__.load({
 `);
     }
 
-    function MemoryPage({ useWorkspaces, uiWorkspace, locale, remote }) {
+    /**
+     * Workspace rows for the project picker.
+     *
+     * DSH hands a main-panel occupant no `useWorkspaces` prop, so read the
+     * Workspace service snapshot as the fallback. A host that does provide the
+     * hook wins; a host without the service leaves the manual directory picker.
+     */
+    function useWorkspaceItems(useWorkspaces, workspaces) {
+      const source = workspaces?.list;
+      const subscribe = useCallback(
+        (listener) => (source ? source.subscribe(listener) : () => {}),
+        [source],
+      );
+      const getSnapshot = useCallback(
+        () => (source ? source.getSnapshot() : undefined),
+        [source],
+      );
+      const snapshot = useSyncExternalStore(subscribe, getSnapshot);
+      const useProvided = useWorkspaces || (() => undefined);
+      const providedItems = useProvided((state) => state.items);
+      return providedItems ?? snapshot?.items ?? [];
+    }
+
+    function MemoryPage({ useWorkspaces, workspaces, uiWorkspace, locale, remote }) {
       const [, setLocaleTick] = useState(0);
       useEffect(() => locale.subscribe(() => setLocaleTick((value) => value + 1)), [locale]);
       const t = locale.bind('improve-toolkit');
-      const useWS = useWorkspaces || (() => []);
-      const workspaceItems = useWS((state) => state.items) || [];
+      const workspaceItems = useWorkspaceItems(useWorkspaces, workspaces);
       const [tab, setTab] = useState('project');
       const [projectPath, setProjectPath] = useState(storedPath);
       const [query, setQuery] = useState('');
@@ -649,6 +671,7 @@ window.__ModuleLoader__.load({
             ...props,
             remote,
             uiWorkspace,
+            workspaces: view.get('workspaces'),
             locale: view.locale,
           });
           view.slots.inject('sidebar.panellist', () => view.slots.register({
