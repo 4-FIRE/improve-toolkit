@@ -63,14 +63,11 @@ def _load_scope(*, global_scope: bool) -> str:
     return snapshot.text if snapshot.status == "current" else UNAVAILABLE_BRIEF
 
 
-def main():
-    # Windows defaults stdout to GBK; force UTF-8 when the stream supports it.
-    reconfigure = getattr(sys.stdout, "reconfigure", None)
-    if reconfigure is not None:
-        reconfigure(encoding="utf-8")
-
+def build_context(*, include_project: bool = True) -> str:
+    """Load bounded startup briefs for enabled scopes without raising."""
+    scopes = (("project", False), ("global", True)) if include_project else (("global", True),)
     contexts = []
-    for scope, global_scope in (("project", False), ("global", True)):
+    for scope, global_scope in scopes:
         try:
             brief = _load_scope(global_scope=global_scope)
         except Exception:
@@ -78,7 +75,16 @@ def main():
             brief = UNAVAILABLE_BRIEF
         if brief:
             contexts.append(f"Memory scope: {scope}\n{brief}")
-    context = "\n\n".join(contexts)
+    return "\n\n".join(contexts)
+
+
+def main():
+    # Windows defaults stdout to GBK; force UTF-8 when the stream supports it.
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(encoding="utf-8")
+
+    context = build_context()
 
     output = {
         "hookSpecificOutput": {

@@ -92,6 +92,34 @@ def test_pi_overrides_inherited_host_environment():
             assert get_memories_dir() == Path(workdir) / ".improve-toolkit" / "memories"
 
 
+def test_antigravity_defaults():
+    with tempfile.TemporaryDirectory(prefix="rp_agy_") as workdir:
+        project = Path(workdir)
+        with patch.dict(os.environ, {
+            "IMPROVE_HOST": "antigravity",
+            "IMPROVE_PROJECT_DIR": workdir,
+            "CLAUDE_PROJECT_DIR": "/other-project",
+            "PLUGIN_ROOT": "/agy-plugin",
+        }, clear=True):
+            assert get_host() == "antigravity"
+            assert get_project_dir() == project
+            assert get_data_home() == project / ".improve-toolkit"
+            assert get_memories_dir() == project / ".improve-toolkit" / "memories"
+
+        with patch.dict(os.environ, {
+            "PLUGIN_ROOT": "/agy-plugin",
+            "PLUGIN_DATA": "/agy-plugin-data",
+        }, clear=True):
+            assert get_host() == "antigravity"
+
+        with patch.dict(os.environ, {
+            "PLUGIN_ROOT": "/codex-plugin",
+            "PLUGIN_DATA": "/some-data",
+            "CODEX_HOME": "/codex-home",
+        }, clear=True):
+            assert get_host() == "codex"
+
+
 def test_codex_plugin_root_detection():
     with tempfile.TemporaryDirectory(prefix="rp_plugin_") as workdir:
         env = {
@@ -563,6 +591,7 @@ ALL_TESTS = [
     test_codex_defaults,
     test_dsh_defaults,
     test_pi_overrides_inherited_host_environment,
+    test_antigravity_defaults,
     test_codex_plugin_root_detection,
     test_path_overrides,
     test_memory_override,

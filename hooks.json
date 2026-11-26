@@ -1,0 +1,11 @@
+{
+  "improve-toolkit": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./scripts/run_hook agy_session_start.py",
+        "timeout": 30
+      }
+    ]
+  }
+}

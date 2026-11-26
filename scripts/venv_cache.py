@@ -73,6 +73,7 @@ def get_install_cache_root(plugin_root: Path) -> Path | None:
     manifests = (
         root / ".codex-plugin" / "plugin.json",
         root / ".claude-plugin" / "plugin.json",
+        root / ".antigravity-plugin" / "plugin.json",
     )
     for manifest_path in manifests:
         try:

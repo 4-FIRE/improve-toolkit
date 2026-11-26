@@ -323,6 +323,39 @@ def test_codex_project_scoping() -> None:
             os.environ["IMPROVE_HOST"] = old_host
 
 
+def test_antigravity_project_scoping() -> None:
+    from server import get_memory_store, memory_stores, resolve_project_dir
+
+    project_dir = Path(os.environ[TEST_DIR_ENV]) / "antigravity-project"
+    project_dir.mkdir()
+    old_host = os.environ.get("IMPROVE_HOST")
+    os.environ["IMPROVE_HOST"] = "antigravity"
+    try:
+        memory_stores.clear()
+        store = get_memory_store(project_dir)
+        assert store.memory_dir == (
+            project_dir / ".improve-toolkit" / "memories"
+        ).resolve()
+        assert_success(
+            mutate_memory("add", "memory", "Antigravity scoped memory", store=store)
+        )
+        assert (store.memory_dir / "MEMORY.md").is_file()
+
+        try:
+            resolve_project_dir({})
+            raise AssertionError("Antigravity call without project_dir should fail")
+        except ValueError as exc:
+            assert "project_dir is required" in str(exc)
+        assert resolve_project_dir(
+            {"project_dir": str(project_dir)}
+        ) == project_dir.resolve()
+    finally:
+        if old_host is None:
+            os.environ.pop("IMPROVE_HOST", None)
+        else:
+            os.environ["IMPROVE_HOST"] = old_host
+
+
 def test_browse_get_and_serialized_count_contract() -> None:
     store = new_store("lookup-modes")
     content = "用户希望技术解释使用日常语言，减少行话。"
@@ -670,6 +703,7 @@ TESTS = [
     test_recall_returns_relevant_results_with_count_limit,
     test_memory_schema_contract,
     test_codex_project_scoping,
+    test_antigravity_project_scoping,
     test_browse_get_and_serialized_count_contract,
     test_dispatch_passes_paging_arguments,
     test_invalid_startup_budget_returns_tool_error_in_both_scopes,

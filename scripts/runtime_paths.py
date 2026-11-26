@@ -52,11 +52,15 @@ def _path_from_env(name: str) -> Path | None:
 
 
 def get_host() -> str:
-    """Return ``codex``, ``claude``, ``pi``, or ``dsh`` for the current plugin host."""
+    """Return ``codex``, ``claude``, ``pi``, ``dsh``, or ``antigravity`` for the current plugin host."""
     explicit = os.environ.get("IMPROVE_HOST", "").strip().lower()
-    if explicit in {"codex", "claude", "pi", "dsh"}:
+    if explicit in {"codex", "claude", "pi", "dsh", "antigravity"}:
         return explicit
 
+    # Antigravity exports PLUGIN_DATA alongside PLUGIN_ROOT; test it before
+    # falling back to Codex's PLUGIN_ROOT detection.
+    if os.environ.get("PLUGIN_DATA") and not os.environ.get("CODEX_HOME"):
+        return "antigravity"
     # PLUGIN_ROOT is a Codex-specific extension. Codex also exports the
     # CLAUDE_PLUGIN_ROOT alias, so test the Codex variable first.
     if os.environ.get("PLUGIN_ROOT"):

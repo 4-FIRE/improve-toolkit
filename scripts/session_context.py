@@ -36,9 +36,10 @@ WRITING_GUIDANCE = """## Write clearly
 """
 
 
-def build_message() -> str:
-    """Build shared guidance after preparing the project data home."""
-    prepare_data_home()
+def build_message(*, prepare_project: bool = True) -> str:
+    """Build shared guidance after optionally preparing the project data home."""
+    if prepare_project:
+        prepare_data_home()
     guidance = "\n\n".join(section.strip() for section in (MEMORY_GUIDANCE, JUDGMENT_GUIDANCE, WRITING_GUIDANCE))
     return guidance + "\n"
 

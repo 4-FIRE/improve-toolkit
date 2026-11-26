@@ -2,12 +2,16 @@
 
 ## Project Structure & Module Organization
 
-Improve Toolkit is one plugin shared by Codex, Claude Code, pi, and DSH. Host
-metadata lives in `.codex-plugin/`, `.claude-plugin/`, `.mcp.json`,
+Improve Toolkit is one plugin shared by Codex, Claude Code, pi, DSH, and
+Antigravity. Host metadata lives in `.codex-plugin/`, `.claude-plugin/`,
+`.antigravity-plugin/`, `.mcp.json`, `mcp_config.json`, `hooks.json`,
 `codex-marketplace/`, and `package.json`. Keep shared behavior host-neutral:
 
 - `skills/` contains the bundled `SKILL.md` workflows.
-- `hooks/hooks.json` registers the shared `SessionStart` hooks.
+- `hooks/hooks.json` registers the shared `SessionStart` hooks for Codex and
+  Claude Code; root `hooks.json` registers the Antigravity `SessionStart` hook
+  (`scripts/agy_session_start.py`), and root `mcp_config.json` registers the
+  shared MCP server for Antigravity (currently macOS/Linux).
 - `extensions/improve.ts` connects pi events and tools to the same Python hooks
   and MCP service. `package.json` declares pi resources; `npm test` exercises
   the adapter against real Python processes in temporary projects.
@@ -44,6 +48,7 @@ python scripts/run_tests.py
 python servers/test_tools.py
 servers/.venv/bin/python servers/test_mcp_protocol.py
 python /path/to/plugin-creator/scripts/validate_plugin.py .
+agy plugin validate .
 npm ci
 npm test
 ```
@@ -95,6 +100,6 @@ Screenshots are only useful for visible host UI changes.
 
 Document new `IMPROVE_*` overrides and avoid committing logs, caches, virtual
 environments, or secrets. Release version bumps must stay synchronized across
-`.codex-plugin/plugin.json`, `.claude-plugin/plugin.json`, `package.json`, and
-`package-lock.json`. `CLAUDE.md` links here; edit this file as the
-single contributor-guide source.
+`.codex-plugin/plugin.json`, `.claude-plugin/plugin.json`,
+`.antigravity-plugin/plugin.json`, `package.json`, and `package-lock.json`.
+`CLAUDE.md` links here; edit this file as the single contributor-guide source.

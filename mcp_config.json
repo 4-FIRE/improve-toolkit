@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "improve": {
+      "command": "./servers/launch_mcp",
+      "args": [],
+      "cwd": "${PLUGIN_ROOT}",
+      "env": {
+        "IMPROVE_HOST": "antigravity"
+      }
+    }
+  }
+}

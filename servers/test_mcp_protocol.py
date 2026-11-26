@@ -113,8 +113,8 @@ async def run_test(host: str) -> None:
 
                 async def call(name: str, arguments: dict) -> dict:
                     arguments = {"scope": "project", **arguments}
-                    # Codex and DSH require an explicit path; Claude uses its host environment.
-                    if host in ("codex", "dsh"):
+                    # Codex, DSH, and Antigravity require an explicit path; Claude uses its host environment.
+                    if host in ("codex", "dsh", "antigravity"):
                         arguments = {**arguments, "project_dir": str(project_dir)}
                     result = await session.call_tool(name, arguments)
                     assert not result.isError, result
@@ -254,6 +254,6 @@ async def test_foreign_virtualenv() -> None:
 
 if __name__ == "__main__":
     asyncio.run(asyncio.wait_for(test_foreign_virtualenv(), timeout=120))
-    for host in ("codex", "claude", "dsh"):
+    for host in ("codex", "claude", "dsh", "antigravity"):
         asyncio.run(asyncio.wait_for(run_test(host), timeout=60))
     print("MCP protocol smoke test passed")

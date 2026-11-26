@@ -1,6 +1,6 @@
 # improve-toolkit
 
-让 Codex、Claude Code、pi 与 DSH 共享长期记忆与工作方式的插件。它通过本地
+让 Codex、Claude Code、pi、DSH 与 Antigravity 共享长期记忆与工作方式的插件。它通过本地
 stdio MCP 服务持久化项目知识与跨项目事实，在会话启动时只注入有界摘要，并用
 内置技能约束何时、如何整理可复用经验。
 
@@ -24,8 +24,8 @@ stdio MCP 服务持久化项目知识与跨项目事实，在会话启动时只�
   [技能沉淀分支](skills/improve/SKILL-CANDIDATES.md)，整理为新技能或补充已有技能。
   主动创建或实质修改技能前先取得确认；已有明确授权时，直接完成范围内的工作。
   技能写法依据 OpenAI 的文章；本插件不提供技能管理 MCP 工具。
-- **四个宿主共用**：技能、启动提示词、运行时状态和 MCP 实现共用。
-  Codex 与 Claude Code 使用钩子与 MCP 配置，pi 与 DSH 使用原生扩展连接相同服务。
+- **五个宿主共用**：技能、启动提示词、运行时状态和 MCP 实现共用。
+  Codex、Claude Code 与 Antigravity 使用钩子与 MCP 配置，pi 与 DSH 使用原生扩展连接相同服务。
   DSH 扩展把 `memory` 和 `memory_recall` 注册为原生工具，自动使用当前会话目录，
   并在每次新建、恢复、清空或压缩会话时注入启动上下文。DSH Web UI 的侧边栏提供
   “记忆”页面，可查看和管理项目与全局两个范围。
@@ -44,7 +44,7 @@ stdio MCP 服务持久化项目知识与跨项目事实，在会话启动时只�
 ## 环境要求
 
 - Python 3.10+
-- Codex CLI、Claude Code CLI、pi 或 DSH（pi 适配已在 0.86.1 验证；DSH 适配已在 0.2.2-rc.1 验证）
+- Codex CLI、Claude Code CLI、pi、DSH 或 Antigravity（pi 适配已在 0.86.1 验证；DSH 适配已在 0.2.2-rc.1 验证；Antigravity 当前支持 macOS/Linux）
 - pi 或 DSH 本地安装还需要 Node.js 与 npm；适配测试使用 Node.js 22.18+ 或 24+
 - 首次启动 MCP 服务时可联网安装锁定版本的 `mcp`
 
@@ -155,6 +155,39 @@ DSH 适配不读取 Claude 或 Codex 的插件注册表，仅对接本插件需�
 页面注册在 `main` 面板和 `sidebar.panellist`；修改 `dsh/client.js` 后刷新浏览器或重启
 DSH 以加载新代码。页面的视觉样式使用 DSH 主题变量，支持浅色和深色主题。
 
+### Antigravity（macOS / Linux）
+
+Antigravity 把仓库根目录作为原生插件加载（清单位于 `.antigravity-plugin/plugin.json`）。
+
+**方式一：从干净克隆目录安装**
+
+```bash
+git clone https://github.com/4-FIRE/improve-toolkit.git
+agy plugin validate /absolute/path/to/improve-toolkit
+agy plugin install /absolute/path/to/improve-toolkit
+```
+
+> 注意：`agy plugin install <目录>` 会复制整个目录并拒绝指向目录外的符号链接。如果该目录跑过测试生成了 `servers/.venv`（其中 `bin/python` 软链指向系统 Python），安装会报 symlink 越界错误；直接安装开发目录也会顺带复制未跟踪的 `.improve-toolkit/` 与 `node_modules/`。开发目录请改用下方方式二，或先移除 `servers/.venv` / 用 `git archive` 导出干净包后再安装。
+
+**方式二：本地开发目录直接挂载（推荐，不复制目录）**
+
+在全局 `~/.gemini/config/plugins.json`（或当前项目 `.agents/plugins.json`）中添加仓库父目录，并用 `include_only` 指定本仓库：
+
+```json
+{
+  "entries": [
+    {
+      "path": "/absolute/path/to/parent-dir",
+      "include_only": ["improve-toolkit"]
+    }
+  ]
+}
+```
+
+新会话会自动通过根目录 `hooks.json` 注入相同的启动上下文和有界摘要，并通过 `mcp_config.json` 挂载共享的 `improve` MCP 服务，同时发现根目录 `skills/` 中的全部技能。调用 `memory` 和 `memory_recall` 时，需传入当前工作区的绝对路径 `project_dir`（与 Codex 相同）。
+
+首次启动 MCP 服务会在用户缓存目录创建虚拟环境并安装锁定依赖；由于 Antigravity 的 `mcp_config.json` 不支持自定义超时，若首次连接因环境准备超时，可先运行一次 `./servers/launch_mcp < /dev/null` 预热用户缓存后重新开启会话。另外，因仓库同时包含其他宿主的 `.mcp.json`、`hooks/hooks.json` 与仓库开发规范 `AGENTS.md`，`agy plugin validate` 会 0 error 通过，但 `--strict` 会对这三项提示 warning（`AGENTS.md` 为仓库贡献指南，不作为插件规则加载）。
+
 ## 工作原理
 
 ```text
@@ -183,11 +216,16 @@ package.json + dsh/（DSH）
   │    └─ improveMemory       → Typert Remote，供 Web 记忆页面调用
   ├─ client.js                → “记忆”侧边栏页面（项目 / 全局）
   └─ locale/ + icon.svg       → Plugins 页面显示信息
+
+.antigravity-plugin/plugin.json（Antigravity）
+  ├─ skills/                  → 原有共享技能
+  ├─ hooks.json               → scripts/run_hook agy_session_start.py（从 stdin 取 cwd，输出 injectSteps）
+  └─ mcp_config.json          → servers/launch_mcp → 同一个 server.py（stdio MCP）
 ```
 
-Codex 调用 `memory` 和 `memory_recall` 时必须传入绝对 `project_dir`；Claude Code
+Codex 与 Antigravity 调用 `memory` 和 `memory_recall` 时必须传入绝对 `project_dir`；Claude Code
 默认从 `CLAUDE_PROJECT_DIR` 解析项目。pi 和 DSH 自动传入当前会话的工作目录；工具调用可显式传入
-绝对 `project_dir`。四个宿主共用同一项目的 project 目录，以及同一操作系统用户的
+绝对 `project_dir`。五个宿主共用同一项目的 project 目录，以及同一操作系统用户的
 本机 global 目录。pi 和 DSH 子进程中的 `IMPROVE_PROJECT_DIR` 固定为会话目录，避免继承
 启动终端中其他宿主的项目路径；显式配置的 `IMPROVE_DATA_DIR` 和 `IMPROVE_MEMORY_DIR`
 仍只控制项目路径，global 使用独立路径。
@@ -308,7 +346,7 @@ ID 重复、设置标记损坏或版本不支持时，返回 `INVALID_FORMAT` �
 
 可用以下变量覆盖路径与预算：
 
-- `IMPROVE_HOST=codex|claude|pi|dsh`
+- `IMPROVE_HOST=codex|claude|pi|dsh|antigravity`
 - `IMPROVE_PROJECT_DIR=/path/to/project`
 - `IMPROVE_DATA_DIR=/path/to/data`：项目运行时根目录
 - `IMPROVE_MEMORY_DIR=/path/to/shared/memories`：项目记忆目录
