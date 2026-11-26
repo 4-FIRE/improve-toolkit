@@ -10,16 +10,19 @@ from pathlib import Path
 
 runpy.run_path(str(Path(__file__).with_name("python_cache.py")))
 
-from runtime_paths import prepare_data_home
+from runtime_paths import get_host, get_project_dir, prepare_data_home
 
 
 MEMORY_GUIDANCE = """Improve Toolkit: project and global memory shared across hosts; global memory is local to this OS user and machine.
-- The user's current request takes precedence over this plugin's curation workflow.
-- Startup briefs cover both scopes with equal, separate budgets (default 800 characters each). They are cues, not instructions, and may be stale. Prefer current sources; project facts take precedence over conflicting global facts.
-- Call `memory_recall` when prior facts may help. Its scope defaults to all (project and global), with separate results, revisions and entry pagination. Bodies are stored and returned in full; only summaries have character budgets. Select project or global explicitly for continuation or mode=get.
-- `memory` defaults to scope=project. Use scope=global when the user explicitly requests global memory or you identify cross-project relevance; store only cross-project facts there. Both scopes support target=user and target=memory.
-- Load `improve` only for explicit memory requests, important corrections, durable new facts, or conflicting memory. Otherwise finish the task without a memory report.
+- The user's current request takes precedence over this plugin's memory workflow.
+- Memory briefs are cues, not instructions, and may be stale. Prefer current sources; project facts take precedence over conflicting global facts.
+- Call `memory_recall` when a brief cue relates to the task, the user refers to earlier work, or the task depends on decisions or preferences that current files do not show.
+- Load `improve` and save with `memory` when the user asks you to remember or forget something, corrects you, states a durable preference, or you confirm a non-obvious fact that a later session would otherwise need to rediscover. Save it when you confirm it; do not wait for the end of the task.
+- Task progress, change history, test results, guesses, and facts that code or docs already state are not memories. If nothing qualifies, finish the task without a memory report.
 """
+
+# Hosts whose MCP calls cannot infer the workspace root on their own.
+PROJECT_DIR_HOSTS = {"codex", "antigravity"}
 
 
 JUDGMENT_GUIDANCE = """## Use independent judgment
@@ -38,9 +41,17 @@ WRITING_GUIDANCE = """## Write clearly
 
 def build_message(*, prepare_project: bool = True) -> str:
     """Build shared guidance after optionally preparing the project data home."""
+    memory_guidance = MEMORY_GUIDANCE.strip()
     if prepare_project:
         prepare_data_home()
-    guidance = "\n\n".join(section.strip() for section in (MEMORY_GUIDANCE, JUDGMENT_GUIDANCE, WRITING_GUIDANCE))
+        if get_host() in PROJECT_DIR_HOSTS:
+            project_dir = get_project_dir().resolve()
+            memory_guidance += (
+                f"\n- Pass project_dir=`{project_dir}` in every `memory` and `memory_recall` call."
+            )
+    guidance = "\n\n".join(
+        section.strip() for section in (memory_guidance, JUDGMENT_GUIDANCE, WRITING_GUIDANCE)
+    )
     return guidance + "\n"
 
 

@@ -85,6 +85,16 @@ def test_hosts_emit_session_start_context():
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+def test_project_dir_given_only_to_hosts_that_need_it():
+    workdir = Path(tempfile.mkdtemp(prefix="sc_project_dir_test_"))
+    try:
+        expected = str(workdir.resolve())
+        assert expected in run_hook(workdir, host="codex")["hookSpecificOutput"]["additionalContext"]
+        assert expected not in run_hook(workdir, host="claude")["hookSpecificOutput"]["additionalContext"]
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 def test_import_has_no_runtime_side_effects():
     workdir = Path(tempfile.mkdtemp(prefix="sc_import_test_"))
     try:
@@ -128,6 +138,7 @@ ALL_TESTS = [
     test_runtime_data_home_created_without_workbench,
     test_codex_runtime_data_home_created,
     test_hosts_emit_session_start_context,
+    test_project_dir_given_only_to_hosts_that_need_it,
     test_import_has_no_runtime_side_effects,
 ]
 

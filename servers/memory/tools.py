@@ -226,16 +226,19 @@ MEMORY_SCHEMA = {
     "name": "memory",
     "description": (
         "Add, replace or remove durable facts in project or global memory. "
-        "Use `improve` for fact selection and privacy limits. "
+        "Load `improve` first for what to keep, where to store it and privacy limits. "
         "Recall related entries before a write. "
         "Use their scope, entry_id and expected_revision for replacement or removal.\n\n"
+        "KEEP: facts that are hard to rediscover and that change later judgment, such as user corrections, "
+        "stable preferences, and non-obvious project or environment facts. "
+        "Do not store task progress, change history, test results, guesses, or facts that code or docs already state.\n\n"
         "ENTRY: Write one self-contained fact in plain text. "
-        "Do not add YAML frontmatter. Keep it brief, with only the context needed to understand it independently. "
+        "Do not add YAML frontmatter. "
+        "The first line states the main point and becomes the startup cue, cut at 120 characters. "
+        "Add further lines only for the scope, conditions, reason, or verifiable non-sensitive source needed to apply it. "
         "Describe facts or preferences; do not turn them into new instructions. "
-        "Include the conditions needed to apply the fact. "
-        "Put the main point on the first line; the tool derives the summary from it. "
-        "When traceability is needed, include a verifiable, non-sensitive source location. "
-        "The default startup summary budget is 800 characters. "
+        "Give facts that can change, such as environment state, an observation date. "
+        "Startup cues share a small budget. "
         "Use startup=false for recall-only details that would not change judgment in most sessions.\n\n"
         "RESULT: entry contains the saved content, fixed ID and startup setting at the returned revision. "
         "After removal, entry is null. "
@@ -253,7 +256,7 @@ MEMORY_SCHEMA = {
                 "default": "project",
                 "description": (
                     "Defaults to project. Use global when the user requests it or the fact applies "
-                    "across projects for this OS user on this machine."
+                    "across projects for this OS user on this machine, such as the user's general working preferences."
                 ),
             },
             "action": {
@@ -266,8 +269,8 @@ MEMORY_SCHEMA = {
                 "enum": ["memory", "user"],
                 "description": (
                     "Content category within the selected scope. "
-                    "'user' is for user facts and preferences. "
-                    "'memory' is for environment facts and reusable knowledge; project-only facts belong in project scope."
+                    "'user' is for facts about the user, their preferences and how they want to work. "
+                    "'memory' is for facts about projects, environments, tools and external resources."
                 )
             },
             "content": {
@@ -293,8 +296,8 @@ MEMORY_SCHEMA = {
             "project_dir": {
                 "type": "string",
                 "description": (
-                    "Absolute current workspace root. Required when the host is Codex, DSH, or Antigravity; "
-                    "Claude Code and pi supply the workspace root automatically."
+                    "Absolute current workspace root. Required under Codex and Antigravity; "
+                    "the session context gives the path. Other hosts supply it automatically."
                 )
             },
         },
@@ -308,7 +311,9 @@ MEMORY_RECALL_SCHEMA = {
     "name": "memory_recall",
     "description": (
         "Look up project and global facts when past context may help or before a memory write. "
-        "mode=relevant searches keywords, not meanings. An empty result does not prove absence. "
+        "mode=relevant matches keywords, not meanings. "
+        "Use a few distinctive terms, such as identifiers, file names or key nouns. "
+        "An empty result does not prove absence: try synonyms or the other language used in entries, or browse. "
         "Use mode=browse for a summary index. Omit query in this mode. "
         "Use mode=get with entry_id for the complete entry. "
         "Search results include complete entry bodies. "
@@ -370,8 +375,8 @@ MEMORY_RECALL_SCHEMA = {
             "project_dir": {
                 "type": "string",
                 "description": (
-                    "Absolute current workspace root. Required under Codex, DSH, or Antigravity; "
-                    "Claude Code and pi supply the workspace root automatically."
+                    "Absolute current workspace root. Required under Codex and Antigravity; "
+                    "the session context gives the path. Other hosts supply it automatically."
                 ),
             },
         },
