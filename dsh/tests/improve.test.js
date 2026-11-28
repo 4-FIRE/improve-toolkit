@@ -84,7 +84,7 @@ test("DSH exposes project and global memory, shared skills and startup context",
     assert.deepEqual([...dsh.tools.keys()].sort(), ["memory", "memory_recall"]);
     assert.equal(dsh.tools.get("memory_recall").parameters.properties.limit.minimum, undefined);
     assert.deepEqual([...dsh.skills.keys()].sort(), [
-      "answer-me", "clarify-request", "grill-with-docs", "improve", "review-guidance", "roundtable", "unseen-question",
+      "answer-me", "clarify-request", "grill-with-docs", "improve", "review-prompt", "roundtable", "unseen-question",
     ]);
     assert.equal(dsh.skills.get("improve").invocation.modelInvocable, true);
     for (const skill of dsh.skills.values()) assert.equal(typeof skill.source, "string");
