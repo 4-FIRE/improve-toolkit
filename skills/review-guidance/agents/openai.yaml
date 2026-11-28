@@ -1,0 +1,5 @@
+interface:
+  display_name: review-guidance
+  short_description: 站在 Agent 的视角审查并改写技能、工具描述、钩子注入和 AGENTS.md 等引导文本。
+policy:
+  allow_implicit_invocation: false

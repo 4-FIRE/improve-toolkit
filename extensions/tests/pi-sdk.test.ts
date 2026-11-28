@@ -41,7 +41,7 @@ test("installed pi loads the package, bundled skills, and callable memory tools"
     // Newer pi also discovers user skills; check this package without depending on the user profile.
     const packageSkills = resourceLoader.getSkills().skills.filter(s => s.filePath.startsWith(join(root, "skills") + sep));
     assert.deepEqual(packageSkills.map(s => s.name).sort(), [
-      "answer-me", "clarify-request", "grill-with-docs", "improve", "roundtable", "unseen-question",
+      "answer-me", "clarify-request", "grill-with-docs", "improve", "review-guidance", "roundtable", "unseen-question",
     ]);
     ({ session } = await createAgentSession({
       cwd, agentDir, settingsManager, resourceLoader, sessionManager: SessionManager.inMemory(cwd),
