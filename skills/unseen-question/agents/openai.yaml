@@ -1,5 +1,5 @@
 interface:
   display_name: unseen-question
-  short_description: 从讨论中，发现用户可能尚未意识到的关键问题，或尚未明确表达的目标。
+  short_description: 回看对话，找出用户尚未明说的真实意图，或尚未意识到的关键问题。
 policy:
   allow_implicit_invocation: false
