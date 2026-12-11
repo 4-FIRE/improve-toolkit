@@ -50,8 +50,10 @@ async def run_test(host: str) -> None:
                 assert tool_names == {"memory", "memory_recall"}, tool_names
                 schemas = {tool.name: tool.inputSchema for tool in tools.tools}
                 assert schemas["memory"]["properties"]["startup"]["type"] == "boolean"
+                assert schemas["memory"]["properties"]["confirmation"]["type"] == "string"
+                assert "confirmation" in schemas["memory"]["required"]
                 for name, arguments in (
-                    ("memory", {"action": "add", "target": "memory", "content": "Fact"}),
+                    ("memory", {"action": "add", "target": "memory", "content": "Fact", "confirmation": "User confirmed"}),
                     ("memory_recall", {"mode": "browse"}),
                 ):
                     rejected = await session.call_tool(name, {
@@ -61,6 +63,24 @@ async def run_test(host: str) -> None:
                     assert rejected.isError, rejected
                     assert "unknown_field" in rejected.content[0].text, rejected
 
+                print("Rejecting unconfirmed project memory write...", flush=True)
+                unconfirmed = await session.call_tool(
+                    "memory",
+                    {
+                        "action": "add",
+                        "target": "memory",
+                        "content": "MCP protocol smoke test",
+                        "project_dir": str(project_dir),
+                    },
+                )
+                assert unconfirmed.isError or json.loads(unconfirmed.content[0].text).get("code") == "CONFIRMATION_REQUIRED", unconfirmed
+                assert not (
+                    project_dir
+                    / ".improve-toolkit"
+                    / "memories"
+                    / "MEMORY.md"
+                ).exists()
+
                 print("Writing shared project memory...", flush=True)
                 result = await session.call_tool(
                     "memory",
@@ -68,6 +88,7 @@ async def run_test(host: str) -> None:
                         "action": "add",
                         "target": "memory",
                         "content": "MCP protocol smoke test",
+                        "confirmation": "User confirmed smoke test memory",
                         "project_dir": str(project_dir),
                     },
                 )
@@ -126,7 +147,9 @@ async def run_test(host: str) -> None:
                 print(f"Checking {host} global memory and default two-scope lookup...", flush=True)
                 global_write = await session.call_tool("memory", {
                     "scope": "global", "action": "add", "target": "user",
-                    "content": "MCP global preference", "project_dir": str(project_dir),
+                    "content": "MCP global preference",
+                    "confirmation": "User confirmed global preference",
+                    "project_dir": str(project_dir),
                 })
                 global_payload = json.loads(global_write.content[0].text)
                 assert global_payload["success"] and global_payload["scope"] == "global"
@@ -145,7 +168,10 @@ async def run_test(host: str) -> None:
 
                 print(f"Checking {host} complete bodies, pagination and repair...", flush=True)
                 content = "fullfact\n" + ('正文 "quoted"\\path\t\n' * 3000).strip()
-                added = await call("memory", {"action": "add", "target": "memory", "content": content})
+                added = await call("memory", {
+                    "action": "add", "target": "memory", "content": content,
+                    "confirmation": "User confirmed large project memory",
+                })
                 assert added["success"], added
                 assert added["entry"]["content"] == content
                 search = await call("memory_recall", {"query": "fullfact"})
@@ -170,6 +196,7 @@ async def run_test(host: str) -> None:
                 }
                 global_large = await call("memory", {
                     "action": "add", "target": "user", "content": content, "scope": "global",
+                    "confirmation": "User confirmed large global memory",
                 })
                 assert global_large["success"] and global_large["entry"]["content"] == content
                 global_found = await call("memory_recall", {"query": "fullfact", "scope": "global"})
@@ -186,6 +213,7 @@ async def run_test(host: str) -> None:
                 repaired = await call("memory", {
                     "action": "replace", "target": "memory", "entry_id": added["entry_id"],
                     "content": content, "startup": False, "expected_revision": index["revision"],
+                    "confirmation": "User confirmed memory repair",
                 })
                 assert repaired["success"], repaired
                 assert repaired["entry_id"] == added["entry_id"]

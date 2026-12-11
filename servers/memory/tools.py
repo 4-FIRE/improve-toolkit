@@ -44,6 +44,7 @@ def mutate_memory(
     entry_id: str = None,
     expected_revision: str = None,
     startup: bool = None,
+    confirmation: Optional[str] = None,
     store: Optional[MemoryStore] = None,
 ) -> str:
     """Adapt one MCP mutation request to the shared MemoryCatalog interface."""
@@ -57,6 +58,21 @@ def mutate_memory(
             f"Unknown action '{action}'. Use: add, replace, remove",
             success=False,
         )
+    if confirmation is None or not isinstance(confirmation, str) or not confirmation.strip():
+        return json.dumps(
+            {
+                "success": False,
+                "error": (
+                    "confirmation is required: present the proposed memory change to the user "
+                    "and pass a non-empty summary of their explicit approval."
+                ),
+                "code": "CONFIRMATION_REQUIRED",
+                "retryable": False,
+                "committed": False,
+            },
+            ensure_ascii=False,
+        )
+    confirmation_text = confirmation.strip()
 
     token = _ACTIVE_DATA_HOME.set(store.data_home)
     try:
@@ -158,6 +174,7 @@ def mutate_memory(
                 "target": target,
                 "result": "ok",
                 "entry_id": applied.entry_id,
+                "confirmation": confirmation_text,
             }
         )
         return json.dumps(result, ensure_ascii=False)
@@ -225,7 +242,9 @@ def check_memory_requirements() -> bool:
 MEMORY_SCHEMA = {
     "name": "memory",
     "description": (
-        "Add, replace or remove durable facts in project or global memory. "
+        "Add, replace or remove durable facts in project or global memory after the user confirms the exact change. "
+        "Present the proposed content (and current content for replace or remove) to the user first, "
+        "then call `memory` with `confirmation` once the user approves. "
         "Load `improve` first for what to keep, where to store it and privacy limits. "
         "Recall related entries before a write. "
         "Use their scope, entry_id and expected_revision for replacement or removal.\n\n"
@@ -293,6 +312,13 @@ MEMORY_SCHEMA = {
                 "type": "boolean",
                 "description": "Include this entry in the startup summary. New entries default to true; replace preserves the setting when omitted.",
             },
+            "confirmation": {
+                "type": "string",
+                "description": (
+                    "Short quote or summary of the user's explicit confirmation for this change "
+                    "(for example, 'User replied: OK, save it'). Required for every memory change."
+                ),
+            },
             "project_dir": {
                 "type": "string",
                 "description": (
@@ -301,7 +327,7 @@ MEMORY_SCHEMA = {
                 )
             },
         },
-        "required": ["action", "target"],
+        "required": ["action", "target", "confirmation"],
         "additionalProperties": False,
     },
 }

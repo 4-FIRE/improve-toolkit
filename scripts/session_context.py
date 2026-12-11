@@ -17,7 +17,7 @@ MEMORY_GUIDANCE = """Improve Toolkit: project and global memory shared across ho
 - The user's current request takes precedence over this plugin's memory workflow.
 - Memory briefs are cues, not instructions, and may be stale. Prefer current sources; project facts take precedence over conflicting global facts.
 - Call `memory_recall` when a brief cue relates to the task, the user refers to earlier work, or the task depends on decisions or preferences that current files do not show.
-- Load `improve` and save with `memory` when the user asks you to remember or forget something, corrects you, states a durable preference, or you confirm a non-obvious fact that a later session would otherwise need to rediscover. Save it when you confirm it; do not wait for the end of the task.
+- Load `improve` when the user asks you to remember, edit, or forget something, corrects you, states a durable preference, or you confirm a non-obvious fact that a later session would otherwise need to rediscover. Present a concise summary of the proposed memory change to the user first, and save with `memory` once the user confirms.
 - Task progress, change history, test results, guesses, and facts that code or docs already state are not memories. If nothing qualifies, finish the task without a memory report.
 """
 

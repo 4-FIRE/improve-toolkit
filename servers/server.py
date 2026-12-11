@@ -232,6 +232,7 @@ async def call_tool(name: str, arguments: dict):
             entry_id=arguments.get("entry_id"),
             expected_revision=arguments.get("expected_revision"),
             startup=arguments.get("startup"),
+            confirmation=arguments.get("confirmation"),
             store=store,
         )
         return [TextContent(type="text", text=result)]

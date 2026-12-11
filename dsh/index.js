@@ -224,6 +224,10 @@ export function createMemoryService(runtime, defaultProjectDir) {
           scope: scopeOf(request),
           action: request.action,
           target: request.target === 'user' ? 'user' : 'memory',
+          confirmation:
+            typeof request.confirmation === 'string' && request.confirmation.trim()
+              ? request.confirmation.trim()
+              : 'Confirmed in DSH memory UI',
         };
         if (typeof request.content === 'string') args.content = request.content;
         if (typeof request.entryId === 'string') args.entry_id = request.entryId;

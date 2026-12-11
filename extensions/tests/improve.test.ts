@@ -46,6 +46,7 @@ test("pi shares memory, isolates projects, and refreshes startup context", async
     assert.equal(initial.systemPromptOptions.sections.existing, "keep");
     const added = await pi.call("memory", {
       action: "add", target: "memory", content: "Project uses cedar fixtures.", startup: true,
+      confirmation: "User confirmed project fixture fact.",
     });
     assert.equal(added.success, true);
     const recalled = await pi.call("memory_recall", { query: "cedar" });
@@ -58,6 +59,7 @@ test("pi shares memory, isolates projects, and refreshes startup context", async
     assert.equal((await pi.call("memory_recall", { query: "cedar", project_dir: "relative" })).success, false);
     const global = await pi.call("memory", {
       action: "add", target: "user", scope: "global", content: "User prefers maple examples.",
+      confirmation: "User confirmed global preference.",
     });
     assert.equal(global.success, true);
     const shared = await pi.call("memory_recall", { query: "maple" }, other);
@@ -86,6 +88,7 @@ test("pi shares memory, isolates projects, and refreshes startup context", async
     const updated = await pi.call("memory", {
       action: "replace", target: "memory", entry_id: added.entry_id,
       content: "Project uses birch fixtures.", startup: false, expected_revision: edited.revision,
+      confirmation: "User confirmed replacing cedar with birch.",
     });
     assert.equal(updated.entry_id, added.entry_id);
     assert.equal(updated.entry.startup, false);

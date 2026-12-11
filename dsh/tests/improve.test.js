@@ -96,6 +96,7 @@ test("DSH exposes project and global memory, shared skills and startup context",
     const execution = { agent: current, signal: new AbortController().signal };
     const added = await call(dsh.tools, "memory", {
       action: "add", target: "memory", content: "Project uses cedar fixtures.", startup: true,
+      confirmation: "User confirmed project fixture fact.",
     }, execution);
     assert.equal(added.success, true);
     assert.match(await readFile(join(project, ".improve-toolkit/memories/MEMORY.md"), "utf8"), /cedar/);
@@ -117,6 +118,7 @@ test("DSH exposes project and global memory, shared skills and startup context",
     // Both scopes remain available from DSH, and the global scope crosses projects.
     const global = await call(dsh.tools, "memory", {
       action: "add", target: "user", scope: "global", content: "User prefers maple examples.",
+      confirmation: "User confirmed global preference.",
     }, execution);
     assert.equal(global.success, true);
     assert.equal(global.scope, "global");
@@ -211,6 +213,7 @@ test("DSH memory page service forwards scoped requests to the shared MCP tools",
     scope: "project",
     action: "add",
     target: "user",
+    confirmation: "Confirmed in DSH memory UI",
     content: "Prefer short answers.",
     startup: false,
   }]);
