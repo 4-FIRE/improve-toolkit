@@ -1,0 +1,5 @@
+interface:
+  display_name: restate-goal
+  short_description: 用自己的话重述用户的目标和要解决的问题，供用户核对理解是否一致。
+policy:
+  allow_implicit_invocation: false
