@@ -44,7 +44,7 @@ stdio MCP 服务持久化项目知识与跨项目事实，在会话启动时只�
 ## 环境要求
 
 - Python 3.10+
-- Codex CLI、Claude Code CLI、pi、DSH 或 Antigravity（pi 适配已在 0.86.1 验证；DSH 适配已在 0.2.2-rc.1 验证；Antigravity 当前支持 macOS/Linux）
+- Codex CLI、Claude Code CLI、pi、DSH 或 Antigravity（pi 适配已在 0.86.1 验证；DSH 适配已在 0.3.0-rc.2 验证；Antigravity 当前支持 macOS/Linux）
 - pi 或 DSH 本地安装还需要 Node.js 与 npm；适配测试使用 Node.js 22.18+ 或 24+
 - 首次启动 MCP 服务时可联网安装锁定版本的 `mcp`
 
