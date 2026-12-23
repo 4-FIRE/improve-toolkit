@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-Inject shared memory, judgment and writing guidance at session start.
+Inject shared memory and judgment guidance at session start.
 """
 
 import json
@@ -31,14 +31,6 @@ JUDGMENT_GUIDANCE = """## Use independent judgment
 """
 
 
-WRITING_GUIDANCE = """## Write clearly
-
-- Apply ASD-STE100 principles to replies, documents, memory entries and skills.
-- Follow the requested language and format; do not apply English-specific rules to other languages.
-- Keep technical names, identifiers and exact quotations unchanged. Preserve meaning over brevity.
-"""
-
-
 def build_message(*, prepare_project: bool = True) -> str:
     """Build shared guidance after optionally preparing the project data home."""
     memory_guidance = MEMORY_GUIDANCE.strip()
@@ -50,7 +42,7 @@ def build_message(*, prepare_project: bool = True) -> str:
                 f"\n- Pass project_dir=`{project_dir}` in every `memory` and `memory_recall` call."
             )
     guidance = "\n\n".join(
-        section.strip() for section in (memory_guidance, JUDGMENT_GUIDANCE, WRITING_GUIDANCE)
+        section.strip() for section in (memory_guidance, JUDGMENT_GUIDANCE)
     )
     return guidance + "\n"
 

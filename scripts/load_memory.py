@@ -24,6 +24,7 @@ UNAVAILABLE_BRIEF = (
     "MEMORY BRIEF unavailable. If prior context matters to the task, "
     "use memory_recall for relevant details."
 )
+MEMORY_XML_TAG = "memory_brief"
 
 
 def get_memories_dir() -> Path:
@@ -75,7 +76,10 @@ def build_context(*, include_project: bool = True) -> str:
             brief = UNAVAILABLE_BRIEF
         if brief:
             contexts.append(f"Memory scope: {scope}\n{brief}")
-    return "\n\n".join(contexts)
+    if not contexts:
+        return ""
+    body = "\n\n".join(contexts)
+    return f"<{MEMORY_XML_TAG}>\n{body}\n</{MEMORY_XML_TAG}>"
 
 
 def main():

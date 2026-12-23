@@ -141,6 +141,8 @@ def test_main_loads_materialized_summary_only() -> None:
     try:
         seed_summary(workdir)
         context = run_load_memory(workdir)["hookSpecificOutput"]["additionalContext"]
+        assert context.startswith(f"<{load_memory.MEMORY_XML_TAG}>\n")
+        assert context.endswith(f"\n</{load_memory.MEMORY_XML_TAG}>")
         assert "Release versions stay synchronized" in context
         assert "FULL-DETAIL" not in context
     finally:
