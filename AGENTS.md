@@ -1,5 +1,12 @@
 # Repository Guidelines
 
+## Core principles and scope
+
+- **KISS / DRY / YAGNI**: Choose the simplest readable solution that solves the problem correctly and optimize only with evidence. Centralize duplicate implementations of the same rule in the owning module, without merging logic that changes for different reasons. Implement only current requirements; introduce abstractions or adapters only when a real extension or replacement need exists.
+- Change code only for explicit requirements, existing contracts or demonstrated issues. Reject patch-style fixes; use the smallest sufficient solution. Keep small changes within the existing structure, remove dead code within the change scope, and when replacing internal interfaces migrate all callers and tests together and remove obsolete entry points.
+- Verify synthetic counterexamples against real call paths, interface contracts or representative data so their premises hold in the target environment. When reviewing or investigating issues, state the trigger, reachability, expected behavior, actual behavior and impact, distinguishing new regressions from pre-existing issues.
+- Normalize external data at existing boundaries or new external integrations so core logic accepts only the agreed format. Fail fast on missing required fields or contract violations; do not guess fallback values or add redundant compatibility paths.
+
 ## Project Structure & Module Organization
 
 Improve Toolkit is one plugin shared by Codex, Claude Code, pi, DSH, and
@@ -78,15 +85,21 @@ Tests use plain functions named `test_*` with built-in `assert`; no pytest
 runner is required. Add behavioral coverage beside related script tests and MCP
 integration cases to `servers/test_tools.py`.
 
-Do not test the wording, headings, section order, or layout of prompts, documents, or skills.
+Do not test the wording, headings, section order, or layout of prompts, documents, skills, or UI labels.
 Remove existing checks of this kind; do not update them to match new prose.
-Test behavior, protocol fields, resource references, and file operations instead.
+Test observable behavior, concrete risks, protocol fields, resource references, and file operations instead.
+During refactors, verify new code against the existing test suite first and do not weaken existing tests to mask behavior changes.
 Assertions on memory fixture data may check transfer, filtering, or storage behavior.
 
 Use temporary directories and patched environments
-so tests never mutate real project memory. Run relevant checks and fix failures
+so tests never mutate real project memory or trigger real external side effects. Run relevant checks and fix failures
 caused by the change within the existing task authorization. Once checks pass,
 repeat or broaden them only for new changes, failures or unresolved concerns.
+
+## Documentation
+
+- Update affected docs in place with code changes, removing obsolete text and keeping links valid. Do not add patch docs, phase plans, acceptance logs, test-count ledgers or troubleshooting diaries.
+- Keep `README.md` focused on product positioning, setup and a minimal example; do not update user docs for internal details or changes unless needed.
 
 ## Commit & Pull Request Guidelines
 
